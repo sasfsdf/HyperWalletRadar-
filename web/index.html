@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HyperWallet Radar — رادار هوشمند کیف‌پول Hyperliquid</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #070b12;
+      --bg2: #0d1421;
+      --card: rgba(16, 24, 39, 0.86);
+      --card-hover: rgba(22, 33, 53, 0.95);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-hi: rgba(16, 185, 129, 0.35);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.15);
+      --gold: #f59e0b;
+      --gold-soft: rgba(245, 158, 11, 0.16);
+      --silver: #38bdf8;
+      --silver-soft: rgba(56, 189, 248, 0.14);
+      --purple: #a78bfa;
+      --red: #f43f5e;
+      --red-soft: rgba(244, 63, 94, 0.14);
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(900px 500px at 85% -10%, rgba(16, 185, 129, 0.12), transparent 60%),
+        radial-gradient(700px 450px at 10% 0%, rgba(56, 189, 248, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; direction: ltr; unicode-bidi: embed; }
+    .ltr { direction: ltr; unicode-bidi: embed; display: inline-block; }
+
+    header {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(16px);
+      background: rgba(7, 11, 18, 0.82);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-wrap {
+      max-width: 1460px; margin: 0 auto; padding: 14px 22px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 42px; height: 42px; border-radius: 12px;
+      background: linear-gradient(135deg, #10b981, #0ea5e9);
+      display: grid; place-items: center; font-size: 20px; font-weight: 800; color: #041019;
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.35);
+    }
+    .brand h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.2px; }
+    .brand small { display: block; color: var(--muted); font-size: 12px; }
+
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: rgba(15, 23, 42, 0.8);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.live { background: var(--green); box-shadow: 0 0 10px var(--green); animation: pulse 1.6s infinite; }
+    .dot.paused { background: var(--gold); }
+    @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+
+    .btn {
+      border: 1px solid var(--border); background: rgba(30, 41, 59, 0.72); color: var(--text);
+      padding: 8px 14px; border-radius: 11px; font-family: inherit; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: .18s ease; display: inline-flex; align-items: center; gap: 6px;
+      text-decoration: none;
+    }
+    .btn:hover { background: rgba(51, 65, 85, 0.9); border-color: rgba(148,163,184,0.3); transform: translateY(-1px); }
+    .btn-primary { background: linear-gradient(135deg, #10b981, #059669); border-color: transparent; color: #02140d; }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.4); color: #fcd34d; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+    main { max-width: 1460px; margin: 0 auto; padding: 20px 22px 48px; }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 15px 17px; position: relative; overflow: hidden;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+    .kpi-val { font-size: 24px; font-weight: 800; margin-top: 6px; }
+    .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+    .bar-bg { height: 6px; background: rgba(148,163,184,0.14); border-radius: 99px; margin-top: 9px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #10b981, #38bdf8); transition: width .4s ease; }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px 18px; margin-bottom: 18px;
+    }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .panel-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+
+    .filters-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px;
+    }
+    .field label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+    .field input, .field select {
+      width: 100%; padding: 8px 10px; border-radius: 10px;
+      border: 1px solid var(--border); background: rgba(7, 11, 18, 0.78); color: var(--text);
+      font-family: 'JetBrains Mono', 'Vazirmatn', sans-serif; font-size: 13px;
+    }
+    .field input:focus { outline: none; border-color: var(--green); }
+
+    .toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .tabs { display: flex; gap: 7px; flex-wrap: wrap; }
+    .tab {
+      padding: 8px 14px; border-radius: 11px; font-size: 13px; font-weight: 700; cursor: pointer;
+      border: 1px solid var(--border); background: rgba(15, 23, 42, 0.65); color: var(--muted);
+      transition: .16s ease;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { background: var(--green-soft); border-color: var(--border-hi); color: #6ee7b7; }
+    .tab .cnt {
+      display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 99px;
+      font-size: 11px; background: rgba(255,255,255,0.08); color: var(--text);
+    }
+
+    .search-sort { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .search-sort input, .search-sort select {
+      padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.8); color: var(--text); font-family: inherit; font-size: 13px;
+    }
+
+    .cards-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 15px;
+    }
+    .wcard {
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+      padding: 16px; transition: .2s ease; display: flex; flex-direction: column; gap: 12px;
+      position: relative;
+    }
+    .wcard:hover { background: var(--card-hover); border-color: rgba(148,163,184,0.3); transform: translateY(-2px); }
+    .wcard.tier-GOLD { border-color: rgba(245, 158, 11, 0.45); box-shadow: 0 0 28px rgba(245, 158, 11, 0.08); }
+    .wcard.tier-SILVER { border-color: rgba(56, 189, 248, 0.34); }
+
+    .wcard-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .addr-block { display: flex; flex-direction: column; gap: 4px; }
+    .addr-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .addr-txt { font-size: 14px; font-weight: 700; color: #f8fafc; }
+    .badge {
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .b-GOLD { background: var(--gold-soft); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
+    .b-SILVER { background: var(--silver-soft); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+    .b-WATCH { background: rgba(167,139,250,0.16); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.3); }
+    .b-REJECTED { background: rgba(148,163,184,0.12); color: var(--muted); }
+    .b-ok { background: var(--green-soft); color: #6ee7b7; }
+    .b-bad { background: var(--red-soft); color: #fda4af; }
+
+    .score-ring {
+      min-width: 56px; height: 56px; border-radius: 14px;
+      background: rgba(7, 11, 18, 0.8); border: 1px solid var(--border);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+    .score-ring b { font-size: 18px; line-height: 1; }
+    .score-ring span { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+    .spark-wrap {
+      background: rgba(7, 11, 18, 0.55); border: 1px solid rgba(148,163,184,0.1);
+      border-radius: 12px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .spark-svg { width: 190px; height: 46px; flex-shrink: 0; }
+    .pnl-stack { text-align: left; }
+    .pnl-30 { font-size: 17px; font-weight: 800; color: #34d399; }
+    .pnl-30.neg { color: var(--red); }
+    .pnl-7 { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .metrics-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    }
+    .mcell {
+      background: rgba(7, 11, 18, 0.45); border-radius: 10px; padding: 7px 9px;
+      border: 1px solid rgba(148,163,184,0.08);
+    }
+    .mcell span { display: block; font-size: 10.5px; color: var(--muted); }
+    .mcell b { display: block; font-size: 13px; margin-top: 2px; }
+
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .chip {
+      padding: 2px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
+      background: rgba(51, 65, 85, 0.45); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.12);
+    }
+    .wcard-actions {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.1);
+    }
+
+    .log-box {
+      max-height: 155px; overflow-y: auto; font-size: 12px;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .log-row { display: flex; gap: 10px; align-items: baseline; padding: 3px 6px; border-radius: 7px; background: rgba(7,11,18,0.45); }
+    .log-t { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+    .log-gold { color: #fbbf24; font-weight: 700; }
+    .log-silver { color: #7dd3fc; }
+    .log-warn { color: #fda4af; }
+
+    .empty {
+      grid-column: 1 / -1; text-align: center; padding: 54px 20px; color: var(--muted);
+      background: var(--card); border: 1px dashed var(--border); border-radius: 18px;
+    }
+    .toast {
+      position: fixed; bottom: 22px; left: 22px; z-index: 90;
+      background: #0f172a; border: 1px solid var(--border-hi); color: #a7f3d0;
+      padding: 10px 16px; border-radius: 12px; font-size: 13px; font-weight: 600;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45); opacity: 0; pointer-events: none; transition: .2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(-4px); }
+    .collapse-body { display: none; margin-top: 12px; }
+    .collapse-body.open { display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav-wrap">
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <h1>HyperWallet Radar</h1>
+          <small>سرچر هوشمند کیف‌پول‌های کپی‌پذیر شبیه <span class="mono">0x1d14...d4b3</span> (مناسب Toobit &amp; NobiPanel)</small>
+        </div>
+      </div>
+      <div class="controls">
+        <span class="pill" id="statusPill"><span class="dot" id="statusDot"></span><span id="statusText">در حال اتصال...</span></span>
+        <span class="pill"><span class="dot" id="wsDot"></span><span id="wsText">WS: —</span></span>
+        <button class="btn btn-primary" id="btnToggle" onclick="toggleRun()">⏸ توقف موقت</button>
+        <button class="btn" onclick="toggleDrawer('filtersBody')">⚙️ فیلترها</button>
+        <button class="btn" onclick="toggleDrawer('manualBody')">➕ بررسی آدرس</button>
+        <button class="btn" onclick="syncRemote()">☁️ همگام‌سازی سنگاپور</button>
+        <a class="btn" href="/api/export.csv">📥 CSV</a>
+        <a class="btn" href="/api/export.txt">🔗 لینک‌ها</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- KPIs -->
+    <section class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label"><span>🏆 طلایی / 🥈 نقره‌ای / 👀 تحت‌نظر</span></div>
+        <div class="kpi-val"><span style="color:var(--gold)" id="kGold">0</span> <span style="font-size:15px;color:var(--muted)">/</span> <span style="color:var(--silver)" id="kSilver">0</span> <span style="font-size:15px;color:var(--muted)">/</span> <span style="color:var(--purple)" id="kWatch">0</span></div>
+        <div class="kpi-sub">ذخیره خودکار در <span class="mono">output/top_wallets.csv</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label"><span>⚡ سرعت اسکن لحظه‌ای</span><span class="mono" id="kUptime">00:00</span></div>
+        <div class="kpi-val mono"><span id="kSpeed">0</span> <span style="font-size:13px;font-weight:500;color:var(--muted)">کیف/دقیقه</span></div>
+        <div class="kpi-sub">تحلیل عمیق: <b class="mono" id="kDeepMin">0</b>/دقیقه · خطاها: <span class="mono" id="kErr">0</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label"><span>📡 بودجه API هایپرلیکویید</span><span class="mono" id="kRatePct">0%</span></div>
+        <div class="kpi-val mono"><span id="kRateUsed">0</span> <span style="font-size:13px;color:var(--muted)">/ <span id="kRateLim">1120</span></span></div>
+        <div class="bar-bg"><div class="bar-fill" id="kRateBar" style="width:0%"></div></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label"><span>🗂 پیشرفت کل اسکن</span><span class="mono" id="kProgPct">0%</span></div>
+        <div class="kpi-val mono"><span id="kDone">0</span> <span style="font-size:13px;color:var(--muted)">/ <span id="kQueueTotal">0</span></span></div>
+        <div class="bar-bg"><div class="bar-fill" id="kProgBar" style="width:0%"></div></div>
+        <div class="kpi-sub">باقی‌مانده: <b class="mono" id="kPending">0</b></div>
+      </div>
+    </section>
+
+    <!-- VPS Cluster Status Panel -->
+    <section class="panel" id="vpsPanel" style="padding:12px 18px;">
+      <div class="panel-head" style="margin-bottom:10px;">
+        <div class="panel-title">☁️ وضعیت سرورهای موازی (VPS Cluster) <span id="vpsTotalSpeed" class="badge b-ok mono" style="margin-right:6px;">مجموع: — کیف/دقیقه</span> <span id="vpsSyncInfo" style="font-size:11.5px;color:var(--muted);font-weight:400;"></span></div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm" onclick="syncRemote()">🔄 همگام‌سازی الان</button>
+          <button class="btn btn-sm" onclick="toggleDrawer('addVpsBody')">➕ افزودن VPS</button>
+        </div>
+      </div>
+      <div id="vpsList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;"></div>
+      <div class="collapse-body" id="addVpsBody">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+          <input id="vpsNameInput" type="text" placeholder="اسم VPS (مثلاً Emtu-Server02 Netherlands)" style="flex:1;min-width:180px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:rgba(7,11,18,.8);color:var(--text);font-family:inherit;font-size:13px;">
+          <input id="vpsUrlInput" type="text" placeholder="لینک VPS (مثلاً http://nl-ams01.altare.global:12345)" style="flex:2;min-width:240px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:rgba(7,11,18,.8);color:var(--text);font-family:'JetBrains Mono',sans-serif;font-size:13px;">
+          <button class="btn btn-primary btn-sm" onclick="addVpsNode()">ذخیره و اتصال</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Collapsible Filters Panel -->
+    <section class="panel" style="padding:12px 18px;">
+      <div class="panel-head" style="margin:0;">
+        <div class="panel-title">🎛 معیارهای فعال جستجو <span style="font-size:12px;color:var(--muted);font-weight:400">(تغییر فیلترها بدون مصرف API همه نتایج قبلی را فوری آپدیت می‌کند)</span></div>
+        <button class="btn btn-sm" onclick="toggleDrawer('filtersBody')">باز/بسته کردن تنظیمات</button>
+      </div>
+      <div class="collapse-body" id="filtersBody">
+        <div class="filters-grid">
+          <div class="field"><label>سقف مارجین معامله ($)</label><input id="f_max_margin_usd" type="number" step="50"></div>
+          <div class="field"><label>حداکثر دفعات عبور از سقف</label><input id="f_max_margin_spikes" type="number" step="1"></div>
+          <div class="field"><label>حداقل معامله ۳۰ روز</label><input id="f_min_trades_30d" type="number" step="5"></div>
+          <div class="field"><label>حداقل معامله ۷ روز</label><input id="f_min_trades_7d" type="number" step="1"></div>
+          <div class="field"><label>حداقل Profit Factor</label><input id="f_min_profit_factor" type="number" step="0.1"></div>
+          <div class="field"><label>حداقل Win Rate (%)</label><input id="f_min_win_rate" type="number" step="5" min="0" max="100"></div>
+          <div class="field"><label>حداقل نسبت برد:باخت</label><input id="f_min_win_loss_ratio" type="number" step="1" min="0"></div>
+          <div class="field"><label>حداقل سود ۳۰ روز ($)</label><input id="f_min_pnl_30d" type="number" step="100"></div>
+          <div class="field"><label>حداقل سود ۷ روز ($)</label><input id="f_min_pnl_7d" type="number" step="25"></div>
+          <div class="field"><label>حداکثر Drawdown (%)</label><input id="f_max_drawdown_pct" type="number" step="1"></div>
+          <div class="field"><label>حداکثر ضرر شناور ($)</label><input id="f_max_unrealized_loss_usd" type="number" step="50"></div>
+          <div class="field"><label>حداقل Hold (دقیقه)</label><input id="f_min_hold_minutes" type="number" step="1"></div>
+          <div class="field"><label>حداقل پوشش Toobit (%)</label><input id="f_min_toobit_pct" type="number" step="5"></div>
+          <div class="field"><label>سرعت API (وزن/دقیقه)</label><input id="f_weight_per_minute" type="number" step="20" max="1180" min="200"></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;">
+          <button class="btn btn-primary" onclick="saveFilters()">💾 اعمال فیلترها و امتیازدهی مجدد</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Manual Address Inspector -->
+    <section class="panel collapse-body" id="manualBody" style="margin-top:0;">
+      <div class="panel-head">
+        <div class="panel-title">🔎 بررسی فوری آدرس دلخواه (اولویت اول صف)</div>
+      </div>
+      <div style="display:flex;gap:10px;">
+        <input id="manualInput" type="text" placeholder="یک یا چند آدرس 0x... یا لینک Hyperdash را اینجا پیست کنید..." style="flex:1;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:rgba(7,11,18,.8);color:var(--text);font-family:'JetBrains Mono',sans-serif;">
+        <button class="btn btn-primary" onclick="addManual()">⚡ بررسی فوری</button>
+      </div>
+    </section>
+
+    <!-- Toolbar -->
+    <div class="toolbar">
+      <div class="tabs">
+        <button class="tab active" data-tab="ALL_GOOD" onclick="setTab('ALL_GOOD', this)">✨ بهترین‌ها <span class="cnt" id="cGood">0</span></button>
+        <button class="tab" data-tab="GOLD" onclick="setTab('GOLD', this)">🏆 طلایی <span class="cnt" id="cGold">0</span></button>
+        <button class="tab" data-tab="SILVER" onclick="setTab('SILVER', this)">🥈 نقره‌ای <span class="cnt" id="cSilver">0</span></button>
+        <button class="tab" data-tab="WATCH" onclick="setTab('WATCH', this)">👀 تحت‌نظر <span class="cnt" id="cWatch">0</span></button>
+        <button class="tab" data-tab="WL20" onclick="setTab('WL20', this)">🔥 نسبت ۲۰+ <span class="cnt" id="cWl20">0</span></button>
+        <button class="tab" data-tab="STARRED" onclick="setTab('STARRED', this)">⭐ نشان‌شده <span class="cnt" id="cStar">0</span></button>
+        <button class="tab" data-tab="ALL" onclick="setTab('ALL', this)">📊 همه تحلیل‌شده‌ها</button>
+      </div>
+      <div class="search-sort">
+        <input id="searchBox" type="text" placeholder="جستجو آدرس یا کوین (مثلاً HYPE)..." oninput="fetchWallets()">
+        <select id="sortBox" onchange="fetchWallets()">
+          <option value="score">مرتب‌سازی: بیشترین امتیاز (Score)</option>
+          <option value="ppt">مرتب‌سازی: بیشترین سود هر معامله ($/ترید)</option>
+          <option value="roi">مرتب‌سازی: بیشترین بازده سرمایه (ROI%)</option>
+          <option value="wl">مرتب‌سازی: بیشترین نسبت برد:باخت</option>
+          <option value="wr">مرتب‌سازی: بیشترین Win Rate (WR%)</option>
+          <option value="smooth">مرتب‌سازی: صاف‌ترین منحنی سود (R²)</option>
+          <option value="pnl30">مرتب‌سازی: بیشترین سود ۳۰ روزه</option>
+          <option value="pnl7">مرتب‌سازی: بیشترین سود ۷ روزه</option>
+          <option value="pf">مرتب‌سازی: بالاترین Profit Factor</option>
+          <option value="trades7">مرتب‌سازی: بیشترین فعالیت ۷ روزه</option>
+          <option value="margin">مرتب‌سازی: کمترین مارجین (P90)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Wallet Cards -->
+    <section class="cards-grid" id="cardsGrid">
+      <div class="empty">در حال بارگذاری و شروع اسکن پرسرعت Hyperliquid... چند لحظه صبر کنید ⚡</div>
+    </section>
+
+    <!-- Live Logs -->
+    <section class="panel" style="margin-top:22px;">
+      <div class="panel-head">
+        <div class="panel-title">📜 گزارش زنده موتور جستجو</div>
+        <button class="btn btn-sm" onclick="sendControl('reeval')">🔄 امتیازدهی مجدد</button>
+      </div>
+      <div class="log-box" id="logBox"></div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let currentTab = 'ALL_GOOD';
+    let isPaused = false;
+    let filtersLoaded = false;
+
+    const FAIL_FA = {
+      margin_p50_high: 'مارجین بالا',
+      margin_spikes: 'عبور مارجین > سقف',
+      trades_30d: 'معامله ۳۰روز کم',
+      activity_7d: 'فعالیت ۷روز کم',
+      inactive: 'غیرفعال',
+      profit_factor: 'PF پایین',
+      win_rate: 'WR پایین',
+      win_loss_ratio: 'نسبت برد:باخت کم',
+      pnl_30d: 'سود ۳۰روز کم',
+      pnl_7d: 'سود ۷روز کم',
+      drawdown: 'Drawdown بالا',
+      unrealized_loss: 'ضرر شناور بالا',
+      hold_duration: 'زمان نگهداری نامناسب',
+      toobit_coverage: 'پوشش Toobit کم'
+    };
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function toggleDrawer(id) {
+      document.getElementById(id).classList.toggle('open');
+    }
+
+    function fmtUsd(v) {
+      const sign = v > 0 ? '+' : (v < 0 ? '-' : '');
+      return sign + '$' + Math.abs(Number(v || 0)).toLocaleString('en-US', {maximumFractionDigits: 0});
+    }
+
+    function fmtHold(min) {
+      if (min < 60) return min.toFixed(0) + ' دقیقه';
+      const h = Math.floor(min / 60);
+      const m = Math.round(min % 60);
+      return h + ' ساعت' + (m ? ' ' + m + 'د' : '');
+    }
+
+    function fmtUptime(sec) {
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      return (h ? String(h).padStart(2,'0')+':' : '') + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+    }
+
+    function buildSparkline(pts, positive) {
+      if (!pts || pts.length < 2) return '<svg class="spark-svg"></svg>';
+      const w = 190, h = 46, pad = 4;
+      const mn = Math.min(...pts), mx = Math.max(...pts);
+      const rng = Math.max(1e-6, mx - mn);
+      const coords = pts.map((v, i) => {
+        const x = pad + (i / (pts.length - 1)) * (w - pad * 2);
+        const y = h - pad - ((v - mn) / rng) * (h - pad * 2);
+        return [x.toFixed(1), y.toFixed(1)];
+      });
+      const line = coords.map(c => c.join(',')).join(' ');
+      const area = `${pad},${h} ${line} ${w - pad},${h}`;
+      const stroke = positive ? '#10b981' : '#f43f5e';
+      const fill = positive ? 'rgba(16,185,129,0.16)' : 'rgba(244,63,94,0.14)';
+      return `
+        <svg class="spark-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+          <polygon points="${area}" fill="${fill}" />
+          <polyline points="${line}" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>`;
+    }
+
+    function setTab(tab, btn) {
+      currentTab = tab;
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      fetchWallets();
+    }
+
+    async function copyAddr(addr) {
+      try {
+        await navigator.clipboard.writeText(addr);
+        toast('آدرس کپی شد: ' + addr.slice(0, 12) + '...');
+      } catch {
+        prompt('آدرس کیف‌پول:', addr);
+      }
+    }
+
+    async function toggleFlag(addr, field) {
+      await fetch('/api/flag', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({address: addr, field})
+      });
+      fetchWallets();
+      fetchStatus();
+    }
+
+    async function toggleRun() {
+      await sendControl(isPaused ? 'resume' : 'pause');
+    }
+
+    async function syncRemote() {
+      toast('در حال دریافت نتایج برتر از سرورهای VPS...');
+      await sendControl('sync_remote');
+      fetchWallets();
+      toast('همگام‌سازی با VPSها انجام شد!');
+    }
+
+    async function addVpsNode() {
+      const name = document.getElementById('vpsNameInput').value.trim();
+      const url = document.getElementById('vpsUrlInput').value.trim();
+      if (!url) return toast('لینک VPS را وارد کنید');
+      const r = await fetch('/api/nodes', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({action: 'add', name, url})
+      });
+      const d = await r.json();
+      if (r.ok) {
+        document.getElementById('vpsNameInput').value = '';
+        document.getElementById('vpsUrlInput').value = '';
+        toast('سرور جدید اضافه شد!');
+        fetchStatus();
+      } else toast(d.error || 'خطا در افزودن VPS');
+    }
+
+    async function removeVpsNode(url) {
+      await fetch('/api/nodes', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({action: 'remove', url})
+      });
+      toast('سرور حذف شد');
+      fetchStatus();
+    }
+
+    async function sendControl(action) {
+      const r = await fetch('/api/control', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({action})
+      });
+      const d = await r.json();
+      renderStatus(d);
+      if (action === 'reeval') fetchWallets();
+    }
+
+    async function saveFilters() {
+      const ids = [
+        'max_margin_usd','max_margin_spikes','min_trades_30d','min_trades_7d',
+        'min_profit_factor','min_win_rate','min_win_loss_ratio','min_pnl_30d','min_pnl_7d','max_drawdown_pct',
+        'max_unrealized_loss_usd','min_hold_minutes','min_toobit_pct','weight_per_minute'
+      ];
+      const payload = {};
+      ids.forEach(k => payload[k] = Number(document.getElementById('f_' + k).value));
+      await fetch('/api/filters', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(payload)
+      });
+      toast('فیلترها ذخیره و نتایج فوراً بازبینی شدند!');
+      fetchStatus();
+      fetchWallets();
+    }
+
+    async function addManual() {
+      const inp = document.getElementById('manualInput');
+      const r = await fetch('/api/add', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({text: inp.value})
+      });
+      const d = await r.json();
+      if (r.ok) {
+        toast(`${d.added} آدرس با اولویت فوری به صف اضافه شد!`);
+        inp.value = '';
+        fetchStatus();
+      } else {
+        toast(d.error || 'خطا در افزودن آدرس');
+      }
+    }
+
+    function renderStatus(d) {
+      isPaused = Boolean(d.paused || !d.running);
+      const pill = document.getElementById('statusText');
+      const dot = document.getElementById('statusDot');
+      const btn = document.getElementById('btnToggle');
+      if (d.running && !d.paused) {
+        pill.textContent = 'در حال جستجوی زنده';
+        dot.className = 'dot live';
+        btn.textContent = '⏸ توقف موقت';
+        btn.className = 'btn btn-warn';
+      } else {
+        pill.textContent = 'متوقف (Paused)';
+        dot.className = 'dot paused';
+        btn.textContent = '▶ ادامه جستجو';
+        btn.className = 'btn btn-primary';
+      }
+      document.getElementById('wsDot').className = d.ws_connected ? 'dot live' : 'dot';
+      document.getElementById('wsText').textContent = d.ws_connected ? 'WS زنده' : 'WS در حال اتصال';
+
+      const st = d.stats || {};
+      document.getElementById('kGold').textContent = st.gold || 0;
+      document.getElementById('kSilver').textContent = st.silver || 0;
+      document.getElementById('kWatch').textContent = st.watch || 0;
+      document.getElementById('cGold').textContent = st.gold || 0;
+      document.getElementById('cSilver').textContent = st.silver || 0;
+      document.getElementById('cWatch').textContent = st.watch || 0;
+      document.getElementById('cWl20').textContent = st.wl20 || 0;
+      document.getElementById('cStar').textContent = st.starred || 0;
+      document.getElementById('cGood').textContent = (st.gold || 0) + (st.silver || 0) + (st.watch || 0);
+
+      document.getElementById('kSpeed').textContent = d.triaged_per_min || 0;
+      document.getElementById('kDeepMin').textContent = d.analyzed_per_min || 0;
+      document.getElementById('kErr').textContent = d.api_errors || 0;
+      document.getElementById('kUptime').textContent = fmtUptime(d.uptime_s || 0);
+
+      const used = d.rate_used || 0, lim = d.rate_limit || 1120;
+      const pct = Math.min(100, Math.round(100 * used / Math.max(1, lim)));
+      document.getElementById('kRateUsed').textContent = used;
+      document.getElementById('kRateLim').textContent = lim;
+      document.getElementById('kRatePct').textContent = pct + '%';
+      document.getElementById('kRateBar').style.width = pct + '%';
+
+      const nodes = d.remote_nodes || [];
+      const localDone = (st.queue_analyzed || 0) + (st.queue_triaged_rejected || 0);
+      const remoteDone = nodes.reduce((acc, n) => acc + (n.online ? (n.done || 0) : 0), 0);
+      const totalQueue = Math.max(st.queue_total || 0, localDone + remoteDone);
+      const totalDone = Math.min(totalQueue, localDone + remoteDone);
+      const remaining = Math.max(0, totalQueue - totalDone);
+      const progPct = totalQueue > 0 ? Math.min(100, Math.round(100 * totalDone / totalQueue)) : 0;
+
+      document.getElementById('kQueueTotal').textContent = totalQueue.toLocaleString('en-US');
+      document.getElementById('kDone').textContent = totalDone.toLocaleString('en-US');
+      document.getElementById('kPending').textContent = remaining.toLocaleString('en-US');
+      document.getElementById('kProgPct').textContent = progPct + '%';
+      document.getElementById('kProgBar').style.width = progPct + '%';
+
+      // Render VPS Cluster cards
+      const localSpeed = d.triaged_per_min || 0;
+      const totalSpeed = localSpeed + nodes.reduce((acc, n) => acc + (n.online ? (n.speed || 0) : 0), 0);
+      document.getElementById('vpsTotalSpeed').textContent = `مجموع کل: ${totalSpeed} کیف/دقیقه`;
+      document.getElementById('vpsSyncInfo').textContent = d.remote_sync_last ? `آخرین همگام‌سازی: ${d.remote_sync_last}` : 'همگام‌سازی خودکار هر ۳ دقیقه';
+
+      const localCard = `
+        <div style="background:rgba(7,11,18,.55);border:1px solid rgba(16,185,129,.3);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;">
+              <span class="dot live"></span> 💻 ${d.node_name || 'Local PC'} <span class="badge b-ok mono">Shard ${d.shard || '0/1'}</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">
+              سرعت: <b class="mono" style="color:var(--text)">${localSpeed}/m</b> · بودجه: <b class="mono">${used}/${lim}</b> · بررسی‌شده: <b class="mono">${((st.queue_analyzed||0)+(st.queue_triaged_rejected||0)).toLocaleString('en-US')}</b>
+            </div>
+          </div>
+          <span class="badge b-ok">آنلاین</span>
+        </div>`;
+
+      const remoteCards = nodes.map(n => `
+        <div style="background:rgba(7,11,18,.55);border:1px solid ${n.online ? 'rgba(56,189,248,.35)' : 'rgba(244,63,94,.3)'};border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="dot ${n.online ? 'live' : ''}" style="${n.online ? '' : 'background:var(--red)'}"></span>
+              <span>🌐 ${n.name}</span>
+              <a href="${n.url}" target="_blank" style="color:var(--silver);font-size:11px;text-decoration:none;">↗ باز کردن</a>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">
+              ${n.online
+                ? `سرعت: <b class="mono" style="color:var(--text)">${n.speed}/m</b> · بودجه: <b class="mono">${n.rate_used}/${n.rate_limit}</b> · بررسی‌شده: <b class="mono">${(n.done||0).toLocaleString('en-US')}</b> · 🏆<b class="mono">${n.gold}</b> 🥈<b class="mono">${n.silver}</b>`
+                : `آفلاین یا در حال ری‌استارت (<span class="mono">${n.url}</span>)`}
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="badge ${n.online ? 'b-SILVER' : 'b-bad'}">${n.online ? 'آنلاین' : 'آفلاین'}</span>
+            <button class="btn btn-sm" onclick="removeVpsNode('${n.url}')" title="حذف سرور">✕</button>
+          </div>
+        </div>`).join('');
+
+      document.getElementById('vpsList').innerHTML = localCard + remoteCards;
+
+      if (!filtersLoaded && d.filters) {
+        Object.entries(d.filters).forEach(([k, v]) => {
+          const el = document.getElementById('f_' + k);
+          if (el) el.value = v;
+        });
+        filtersLoaded = true;
+      }
+
+      const lb = document.getElementById('logBox');
+      lb.innerHTML = (d.logs || []).map(l => `
+        <div class="log-row">
+          <span class="log-t mono">${l.t}</span>
+          <span class="log-${l.kind}">${l.msg}</span>
+        </div>`).join('');
+    }
+
+    function renderWallets(list) {
+      const grid = document.getElementById('cardsGrid');
+      if (!list || !list.length) {
+        grid.innerHTML = `<div class="empty">هنوز کیف‌پولی در این تب ثبت نشده است. موتور در حال اسکن پرسرعت است و به‌محض پیدا شدن، اینجا ظاهر می‌شود ⚡</div>`;
+        return;
+      }
+      grid.innerHTML = list.map(w => {
+        const short = w.address.slice(0, 8) + '...' + w.address.slice(-6);
+        const tierLabel = {GOLD:'🏆 طلایی', SILVER:'🥈 نقره‌ای', WATCH:'👀 تحت‌نظر', REJECTED:'ردشده'}[w.tier] || w.tier;
+        const scoreColor = w.score >= 750 ? '#34d399' : (w.score >= 550 ? '#fbbf24' : (w.score >= 400 ? '#38bdf8' : '#cbd5e1'));
+        const scoreRingStyle = w.score >= 750 ? 'border-color:rgba(16,185,129,0.75);box-shadow:0 0 22px rgba(16,185,129,0.35);' : (w.score >= 550 ? 'border-color:rgba(245,158,11,0.65);box-shadow:0 0 16px rgba(245,158,11,0.22);' : '');
+        const scoreTag = w.score >= 750 ? '💎 افسانه‌ای' : (w.score >= 550 ? '🔥 الماس' : (w.score >= 420 ? '⭐ عالی' : 'امتیاز'));
+        const spikesClass = w.margin_spikes_1k <= 10 ? 'b-ok' : 'b-bad';
+        const toobitClass = w.toobit_pct >= 85 ? 'b-ok' : 'b-bad';
+        const coins = (w.top_coins || []).slice(0, 5).map(c => `<span class="chip mono">${c}</span>`).join('');
+        const fails = (w.fail_reasons || []).map(r => `<span class="badge b-bad">${FAIL_FA[r] || r}</span>`).join('');
+        const ageH = w.last_trade_ms ? Math.max(0, (Date.now() - w.last_trade_ms) / 3600000) : 999;
+        const ageTxt = ageH < 1 ? 'کمتر از ۱ ساعت پیش' : (ageH < 24 ? Math.round(ageH) + ' ساعت پیش' : Math.round(ageH/24) + ' روز پیش');
+
+        const mRoi = w.margin_p90 > 0 ? (w.pnl_30d / Math.max(50, w.margin_p90)) : 0;
+        const avgTr = w.trades_30d > 0 ? (w.pnl_30d / w.trades_30d) : 0;
+        const avgBadge = avgTr >= 1
+          ? `<span class="badge b-ok mono" title="میانگین سود خالص هر معامله">+$${avgTr.toFixed(avgTr >= 10 ? 0 : 1)}/ترید</span>`
+          : `<span class="badge b-bad mono" title="سود هر معامله زیر ۱ دلار (حساس به تاخیر)">$${avgTr.toFixed(2)}/ترید</span>`;
+        return `
+        <article class="wcard tier-${w.tier}">
+          <div class="wcard-top">
+            <div class="addr-block">
+              <div class="addr-row">
+                <span class="badge b-${w.tier}">${tierLabel}</span>
+                <span class="addr-txt mono">${short}</span>
+                ${mRoi >= 2 ? `<span class="badge b-ok mono" title="نسبت سود ۳۰ روزه به مارجین P90">${mRoi.toFixed(1)}x بازده</span>` : ''}
+                ${avgBadge}
+              </div>
+              <div style="font-size:11.5px;color:var(--muted);">
+                اکوئیتی: <b class="mono">${fmtUsd(w.equity).replace('+','')}</b> · آخرین ترید: <b>${ageTxt}</b> · R²: <b class="mono">${(w.r2_smoothness*100).toFixed(0)}%</b>
+              </div>
+            </div>
+            <div class="score-ring" style="${scoreRingStyle}">
+              <b class="mono" style="color:${scoreColor}">${Number(w.score).toFixed(0)}</b>
+              <span>${scoreTag}</span>
+            </div>
+          </div>
+
+          <div class="spark-wrap">
+            ${buildSparkline(w.sparkline, w.pnl_30d >= 0)}
+            <div class="pnl-stack">
+              <div class="pnl-30 mono ${w.pnl_30d < 0 ? 'neg' : ''}">${fmtUsd(w.pnl_30d)}</div>
+              <div class="pnl-7">۷ روز اخیر: <b class="mono" style="color:${w.pnl_7d>=0?'#34d399':'#f43f5e'}">${fmtUsd(w.pnl_7d)}</b></div>
+              <div class="pnl-7">شناور: <span class="mono" style="color:${w.unrealized_pnl<-200?'#f43f5e':(w.unrealized_pnl>=0?'#34d399':'var(--muted)')}">${fmtUsd(w.unrealized_pnl)}</span></div>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="mcell"><span>مارجین P50 / P90</span><b class="mono">$${Math.round(w.margin_p50)} / $${Math.round(w.margin_p90)}</b></div>
+            <div class="mcell"><span>عبور مارجین &gt;$1K</span><b><span class="badge ${spikesClass} mono">${w.margin_spikes_1k} بار</span></b></div>
+            <div class="mcell"><span>Profit Factor</span><b class="mono">${w.profit_factor >= 99 ? '99+' : w.profit_factor.toFixed(2)}</b></div>
+            <div class="mcell"><span>نسبت برد:باخت / WR</span><b class="mono">${w.win_loss_ratio}:1 · ${w.win_rate}%</b></div>
+            <div class="mcell"><span>معاملات (۳۰روز / ۷روز)</span><b class="mono">${w.trades_30d} / ${w.trades_7d}</b></div>
+            <div class="mcell"><span>میانه Hold / DD</span><b>${fmtHold(w.median_hold_min)} · <span class="mono">${w.max_dd_pct}%</span></b></div>
+          </div>
+
+          <div class="chips">
+            <span class="badge ${toobitClass} mono">Toobit ${w.toobit_pct}%</span>
+            ${coins}
+            ${fails}
+          </div>
+
+          <div class="wcard-actions">
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-primary" onclick="copyAddr('${w.address}')">📋 کپی آدرس</button>
+              <a class="btn btn-sm" href="${w.hyperdash}" target="_blank" rel="noopener">↗ Hyperdash</a>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" onclick="toggleFlag('${w.address}','starred')" title="نشان‌دار کردن">${w.starred ? '⭐' : '☆'}</button>
+              <button class="btn btn-sm" onclick="toggleFlag('${w.address}','hidden')" title="مخفی کردن">✕</button>
+            </div>
+          </div>
+        </article>`;
+      }).join('');
+    }
+
+    async function fetchStatus() {
+      try {
+        const r = await fetch('/api/status');
+        if (r.ok) renderStatus(await r.json());
+      } catch {}
+    }
+
+    async function fetchWallets() {
+      try {
+        const q = encodeURIComponent(document.getElementById('searchBox').value || '');
+        const sort = document.getElementById('sortBox').value || 'score';
+        const r = await fetch(`/api/wallets?tab=${currentTab}&sort=${sort}&q=${q}&limit=80`);
+        if (r.ok) {
+          const d = await r.json();
+          renderWallets(d.wallets);
+        }
+      } catch {}
+    }
+
+    fetchStatus();
+    fetchWallets();
+    setInterval(fetchStatus, 2500);
+    setInterval(fetchWallets, 5000);
+  </script>
+</body>
+</html>

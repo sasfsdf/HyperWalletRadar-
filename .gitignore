@@ -1,0 +1,15 @@
+# Local SQLite database & outputs (never push personal scan data to GitHub)
+data/radar.db
+data/radar.db-wal
+data/radar.db-shm
+output/
+*.zip
+*.log
+
+# Python & IDE caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
