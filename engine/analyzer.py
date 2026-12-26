@@ -250,10 +250,11 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
         fails.append("toobit_coverage")
 
     # =========================================================================
-    # 0 - 1,000+ "CLEAN 0xccf59517 TWIN" SCORING MODEL
-    # Profile target: High profit/margin per trade (like 0xccf59517: $50/trade, 8% ROI/trade,
-    # 53m hold, $665-$1000 margin, $3k+/wk, $16k+/mo, 99% WR, R2=0.999)
-    # BUT WITH ULTRA-LOW RISK & STRICT OPEN FLOATING LOSS <= $200!
+    # STRICT 0 - 1,000 FIXED-SCALE QUANT COPY-TRADING MODEL (Target: 0x06274384...c9061)
+    # Fixes all 12 quant flaws: fixed 1,000 cap, $1,000 simulated net return after
+    # fee+slippage+latency drag, merged WR/W:L with sample confidence, capped PF,
+    # anti-martingale ratio (margin_max/margin_p50), margin-to-equity discipline,
+    # equity-adjusted R^2, and 7d/30d multi-window consistency.
     # =========================================================================
     trades_30d = max(1, int(metrics["trades_30d"]))
     trades_7d = int(metrics["trades_7d"])
@@ -263,12 +264,13 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
     avg_pnl_per_trade = pnl_30d / trades_30d
     m50 = max(0.0, float(metrics.get("margin_p50", 0.0)))
     m90 = max(0.0, float(metrics["margin_p90"]))
+    mmax = max(m90, float(metrics.get("margin_max", m90)))
+    eq = max(0.0, float(metrics.get("equity", 0.0)))
     cap = max(100.0, float(filters["max_margin_usd"]))
     dd = max(0.0, float(metrics["max_dd_pct"]))
     r2 = max(0.0, min(1.0, float(metrics["r2_smoothness"])))
     upnl = float(metrics["unrealized_pnl"])
     pf_val = max(0.0, float(metrics["profit_factor"]))
-    wl_val = max(0.0, float(metrics["win_loss_ratio"]))
     wr = max(0.0, min(100.0, float(metrics.get("win_rate", 0.0))))
     losses_30d = int(metrics.get("losses_30d", 0))
     toobit_pct = max(0.0, min(100.0, float(metrics["toobit_pct"])))
@@ -277,132 +279,146 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
     max_upnl_loss = abs(float(filters.get("max_unrealized_loss_usd", 200.0)))
     clean_book = upnl >= -max_upnl_loss
 
-    # --- 1. ULTRA-LOW RISK & CAPITAL PROTECTION (up to 190 pts) ---
-    # Smoothness R^2 (70) + Low Drawdown (60) + Clean Open Book <= $200 floating loss (60)
-    r2_pts = 70.0 * (r2 ** 1.4)
-    dd_pts = 60.0 * max(0.0, 1.0 - dd / 12.0)
+    # Sample-size confidence (prevents 15-trade lucky flukes from beating 70+ trade veterans)
+    conf = min(1.0, trades_30d / 45.0)
+
+    # --- 1. SIMULATED $1,000 COPY-ACCOUNT NET RETURN AFTER FEE + SLIPPAGE + LATENCY (220 pts) ---
+    # Scale trader into a $1,000 account; deduct 0.26% round-trip fee+slippage+latency drag on notional (~5x lev est)
+    scale_1k = min(1.0, 1000.0 / max(250.0, m90 * 1.25))
+    est_roundtrip_drag_per_trade = max(15.0, m50) * 5.0 * 0.0026 * scale_1k
+    sim_net_30d = max(0.0, pnl_30d * scale_1k - trades_30d * est_roundtrip_drag_per_trade)
+    sim_net_7d = max(0.0, pnl_7d * scale_1k - max(1, trades_7d) * est_roundtrip_drag_per_trade)
+    sim_blended_monthly = sim_net_30d * 0.60 + (sim_net_7d * 4.28) * 0.40
+    # Log-scaled on $1,000 capital: $300/mo -> ~115, $1,000/mo -> ~170, $2,500+/mo -> 220
+    sim_pts = 220.0 * min(1.0, math.log1p(sim_blended_monthly / 250.0) / math.log1p(12.0)) * (0.5 + 0.5 * conf)
+
+    # --- 2. TRUE RISK & EQUITY-ADJUSTED SMOOTHNESS (180 pts) ---
+    # Open floating loss discounts R^2 so hidden red bags CANNOT fake a smooth curve!
+    float_loss_ratio = abs(min(0.0, upnl)) / max(250.0, eq, m90)
+    eff_r2 = r2 * max(0.0, 1.0 - float_loss_ratio * 2.5)
+    r2_pts = 70.0 * (eff_r2 ** 1.35)
+    dd_pts = 65.0 * max(0.0, 1.0 - dd / 12.0)
     if upnl >= 0.0:
-        book_pts = 60.0
-    elif upnl >= -max_upnl_loss:
-        book_pts = 15.0 + 45.0 * (1.0 - abs(upnl) / max(1.0, max_upnl_loss))
+        book_pts = 45.0
+    elif clean_book:
+        book_pts = 10.0 + 35.0 * (1.0 - abs(upnl) / max(1.0, max_upnl_loss)) * max(0.0, 1.0 - float_loss_ratio * 2.0)
     else:
         book_pts = 0.0
+    risk_pts = r2_pts + dd_pts + book_pts
 
-    # --- 2. 0xccf59517 EXECUTION DNA: Margin, Hold Time, Activity, Toobit (up to 190 pts) ---
-    # Margin Fit <= $1,000 (55 pts)
+    # --- 3. ANTI-MARTINGALE & MARGIN-TO-EQUITY DISCIPLINE (150 pts) ---
+    # Martingale ratio: margin_max / margin_p50 (0x06274384 is 2.55x -> full score; >6x = dangerous martingale!)
+    martingale_ratio = mmax / max(40.0, m50)
+    if martingale_ratio <= 2.8:
+        mart_pts = 65.0
+    elif martingale_ratio <= 4.5:
+        mart_pts = 65.0 * (1.0 - (martingale_ratio - 2.8) / 2.6)
+    elif martingale_ratio <= 7.5:
+        mart_pts = 22.0 * (1.0 - (martingale_ratio - 4.5) / 3.0)
+    else:
+        mart_pts = 0.0
+    # Margin fit <= $1,000 + spike discipline (45 pts)
     if m90 <= cap * 0.85:
-        margin_pts = 35.0
+        mfit_pts = 30.0
     elif m90 <= cap * 1.05:
-        margin_pts = 30.0
+        mfit_pts = 26.0
     elif m90 <= cap * 1.35:
-        margin_pts = 15.0
+        mfit_pts = 14.0
     else:
-        margin_pts = max(0.0, 8.0 * (cap / max(1.0, m90)))
-    spike_pts = 20.0 * max(0.0, 1.0 - min(1.5, spikes / max(1, filters["max_margin_spikes"])) / 1.5)
+        mfit_pts = max(0.0, 6.0 * (cap / max(1.0, m90)))
+    spike_pts = 15.0 * max(0.0, 1.0 - min(1.5, spikes / max(1, filters["max_margin_spikes"])) / 1.5)
+    # Margin-to-Equity ratio (40 pts — compares accounts fairly regardless of account size!)
+    if eq >= 200.0:
+        m_to_eq = m90 / eq
+        if m_to_eq <= 0.15:
+            mte_pts = 40.0
+        elif m_to_eq <= 0.40:
+            mte_pts = 40.0 - 18.0 * (m_to_eq - 0.15) / 0.25
+        elif m_to_eq <= 0.80:
+            mte_pts = 22.0 - 16.0 * (m_to_eq - 0.40) / 0.40
+        else:
+            mte_pts = 6.0
+    else:
+        mte_pts = 15.0 if m90 <= cap else 5.0
+    sizing_pts = mart_pts + mfit_pts + spike_pts + mte_pts
 
-    # Hold Time Sweet Spot: 20-180 min matches 0xccf59517 (53 min) best! (45 pts)
+    # --- 4. CONFIDENCE-WEIGHTED PF & MERGED EDGE CONSISTENCY (150 pts — NO double counting!) ---
+    # Shrink PF toward 1.0 when trade count is small and cap at 15.0 so 0-loss flukes don't explode!
+    capped_pf = min(15.0, pf_val)
+    shrunk_pf = 1.0 + (capped_pf - 1.0) * conf
+    pf_pts = 70.0 * (math.log1p(max(0.0, shrunk_pf - 1.0)) / math.log1p(14.0))
+    # Merged Win-Rate consistency with Bayesian shrinkage toward 50% (replaces separate WR + W:L!)
+    shrunk_wr = 50.0 + (wr - 50.0) * conf
+    edge_wr_pts = 80.0 * max(0.0, (shrunk_wr - 45.0) / 55.0) ** 1.25
+    edge_pts = pf_pts + edge_wr_pts
+
+    # --- 5. MULTI-WINDOW CONSISTENCY (7d <-> 30d Alignment + Daily Cadence, 120 pts) ---
+    if pnl_30d > 0 and pnl_7d > 0:
+        wk_pace = (pnl_7d * 4.28) / max(1.0, pnl_30d)
+        # Ideal pace: 7d is 0.5x to 2.0x of 30d weekly average (steady like 0x06274384's 0.85x, not a 1-day fluke!)
+        if 0.5 <= wk_pace <= 2.2:
+            align_pts = 60.0
+        elif 0.25 <= wk_pace < 0.5 or 2.2 < wk_pace <= 4.0:
+            align_pts = 38.0
+        else:
+            align_pts = 18.0
+    else:
+        align_pts = 0.0
+    cadence_pts = (
+        25.0 * min(1.0, active_days_7d / 6.0)
+        + 20.0 * min(1.0, trades_30d / 60.0)
+        + 15.0 * min(1.0, trades_7d / 15.0)
+    )
+    consistency_pts = align_pts + cadence_pts
+
+    # --- 6. COPY-EXECUTION & LATENCY SURVIVAL (180 pts) ---
+    toobit_pts = 65.0 * (toobit_pct / 100.0)
+    # Latency-safe hold duration: 20-180 min matches 0x06274384 (51m) best
     if 20.0 <= hm <= 180.0:
-        hold_pts = 45.0
+        hold_pts = 55.0
     elif 10.0 <= hm < 20.0:
-        hold_pts = 25.0 + 20.0 * (hm - 10.0) / 10.0
+        hold_pts = 30.0 + 25.0 * (hm - 10.0) / 10.0
     elif 180.0 < hm <= 480.0:
-        hold_pts = 32.0
+        hold_pts = 40.0
     elif 5.0 <= hm < 10.0 or 480.0 < hm <= 1440.0:
-        hold_pts = 18.0
+        hold_pts = 20.0
     else:
-        hold_pts = 4.0
-
-    # Consistent Active Cadence (45 pts)
-    t30_pts = 15.0 * min(1.0, trades_30d / 80.0)
-    t7_pts = 15.0 * min(1.0, trades_7d / 20.0)
-    days_pts = 15.0 * min(1.0, active_days_7d / 6.0)
-
-    # Toobit Copy Coverage (45 pts)
-    toobit_pts = 45.0 * (toobit_pct / 100.0)
-
-    # --- 3. EDGE QUALITY: Profit Factor + Win:Loss + Win Rate (up to 195 pts) ---
-    pf_pts = 70.0 * (math.log1p(min(60.0, pf_val)) / math.log1p(60.0))
-    wl_pts = 50.0 * (math.log1p(min(60.0, wl_val)) / math.log1p(60.0))
-    # Win Rate weight (rewards 70%-100% WR cleanly)
-    if wr >= 50.0:
-        wr_pts = 75.0 * (((wr - 50.0) / 50.0) ** 1.15)
+        hold_pts = 5.0
+    # Per-trade profit margin vs 0.26% round-trip slippage/fee drag (0 for <$1 scalpers, no negative penalty!)
+    if avg_pnl_per_trade >= 1.0:
+        edge_pct = 100.0 * avg_pnl_per_trade / max(40.0, m50, m90 * 0.5)
+        net_edge_pct = max(0.0, edge_pct - 0.26)
+        exec_edge_pts = 60.0 * min(1.0, math.log1p(net_edge_pct / 1.5) / math.log1p(8.0))
     else:
-        wr_pts = 0.0
+        exec_edge_pts = 0.0
+    copy_pts = toobit_pts + hold_pts + exec_edge_pts
 
-    base_score = r2_pts + dd_pts + book_pts + margin_pts + spike_pts + hold_pts + t30_pts + t7_pts + days_pts + toobit_pts + pf_pts + wl_pts + wr_pts
+    raw_score = sim_pts + risk_pts + sizing_pts + edge_pts + consistency_pts + copy_pts  # max = 1000.0 exact!
 
-    # --- 4. HIGH-PAYOUT MULTIPLIER BONUSES (up to +550+ pts -> total 0..1000+!) ---
-    # ONLY unlocked if open book is SAFE (floating loss <= $200), profitable 7d & 30d, and proven (>= 15 trades)!
-    bonus = 0.0
+    # --- 7. STRICT RISK DEDUCTIONS (NO penalty for <$1 scalpers!) ---
     penalty = 0.0
-    proven = (pnl_30d > 0 and pnl_7d > 0 and trades_30d >= 15 and active_days_7d >= 3 and clean_book)
-
-    if proven:
-        fits_1k = (m90 <= cap * 1.15 and spikes <= filters["max_margin_spikes"])
-        effective_cap = max(250.0, float(metrics.get("equity", 0.0)), m90)
-        weekly_roi = pnl_7d / effective_cap
-        monthly_roi = pnl_30d / effective_cap
-
-        # A. Per-Trade Margin ROI (like 0xccf59517 making $50-$186 on $660 margin = 8%-28%/trade!)
-        if avg_pnl_per_trade >= 1.5:
-            per_trade_roi_pct = 100.0 * avg_pnl_per_trade / max(40.0, m50, m90 * 0.5)
-            bonus += min(160.0, 52.0 * math.log1p(per_trade_roi_pct / 2.5))
-            # B. Absolute Profit per Trade ($5 -> +42, $25 -> +85, $50 -> +106, $100+ -> +128)
-            bonus += min(150.0, 34.0 * math.log1p(avg_pnl_per_trade / 1.5))
-
-        # C. Weekly & Monthly Net Profit Power (stronger weight on 7d, still honors 30d!)
-        if pnl_7d >= 80.0:
-            bonus += min(150.0, 42.0 * math.log1p(pnl_7d / 180.0))
-        if pnl_30d >= 400.0:
-            bonus += min(100.0, 28.0 * math.log1p(pnl_30d / 800.0))
-
-        # D. Weekly Calmar Capital Multiplication (Fastest $1,000 growth / lowest Drawdown!)
-        if fits_1k and dd <= 10.0 and r2 >= 0.75:
-            blended_wk_roi = weekly_roi * 0.65 + (monthly_roi / 4.0) * 0.35
-            calmar = blended_wk_roi / max(0.025, dd / 100.0)
-            if calmar >= 1.5:
-                bonus += min(160.0, 45.0 * math.log1p(calmar / 3.0))
-
-        # E. Perfection Shields (0xccf59517-class smoothness & zero-loss-bag mastery!)
-        if r2 >= 0.95 and dd <= 2.5 and upnl >= -50.0:
-            bonus += 55.0
-        if spikes == 0 and m90 <= cap * 0.85:
-            bonus += 30.0
-        if wl_val >= 20.0 and pf_val >= 10.0:
-            bonus += min(50.0, 15.0 + 14.0 * math.log1p((wl_val - 20.0) / 15.0))
-
-    # --- 5. STRICT RISK & LOSS PENALTIES (NO penalty for <$1 scalpers!) ---
-    # Heavy penalty if open floating loss exceeds user's strict $200 limit!
     if not clean_book:
         over = abs(upnl) - max_upnl_loss
-        penalty += 120.0 + min(300.0, over * 0.35)
-    # Drawdown danger penalty (starts at 6% DD -> protects $1,000 from losing streaks!)
-    if dd > 6.0:
-        penalty += min(200.0, (dd - 6.0) * 14.0)
-    # Low Win Rate penalty (< 60% WR)
-    if wr < 60.0:
-        penalty += min(80.0, (60.0 - wr) * 2.0)
-    # High Loss-Count penalty (penalizes wallets with lots of losing trades unless WR is ultra-high)
-    if losses_30d > 8 and wr < 92.0:
-        loss_ratio = 1.0 - (wr / 100.0)
-        penalty += min(110.0, (losses_30d - 8) * (2.5 + 14.0 * loss_ratio))
-    # Heavy Gross-Loss Drag penalty (low Profit Factor < 4.0 means large dollar losses!)
-    if pf_val < 4.0:
-        penalty += min(120.0, (4.0 - pf_val) * 32.0)
-    # Poor Toobit coverage (< 80%)
+        penalty += 150.0 + min(220.0, over * 0.25)
+    if martingale_ratio > 6.0 and mmax > cap * 1.5:
+        penalty += min(130.0, (martingale_ratio - 6.0) * 20.0)
+    if dd > 10.0:
+        penalty += min(150.0, (dd - 10.0) * 12.0)
+    if losses_30d > 10 and wr < 88.0:
+        penalty += min(90.0, (losses_30d - 10) * (2.0 + 10.0 * (1.0 - wr / 100.0)))
     if toobit_pct < 80.0:
-        penalty += min(100.0, (80.0 - toobit_pct) * 2.5)
+        penalty += min(80.0, (80.0 - toobit_pct) * 2.0)
     if metrics.get("truncated"):
-        penalty += 30.0
+        penalty += 25.0
 
-    score = round(max(0.0, base_score + bonus - penalty), 1)
+    score = round(max(0.0, min(1000.0, raw_score - penalty)), 1)
     passed = len(fails) == 0
 
-    if passed and score >= 450.0:
+    if passed and score >= 680.0:
         tier = "GOLD"
-    elif passed or (len(fails) <= 2 and score >= 320.0 and pnl_30d > 0 and pnl_7d > 0 and clean_book and "margin_spikes" not in fails):
+    elif passed or (len(fails) <= 2 and score >= 520.0 and pnl_30d > 0 and pnl_7d > 0 and clean_book and "margin_spikes" not in fails):
         tier = "SILVER"
-    elif pnl_30d > 0 and trades_30d >= 15 and spikes <= filters["max_margin_spikes"] * 2 and score >= 200.0:
+    elif pnl_30d > 0 and trades_30d >= 15 and spikes <= filters["max_margin_spikes"] * 2 and score >= 360.0:
         tier = "WATCH"
     else:
         tier = "REJECTED"
