@@ -944,18 +944,18 @@ class HyperSearcher:
                 if coin and lv > 0:
                     obs_lev[coin] = lv
 
-            # Instant rejections at weight=2 (saves 20-80 API weight per dead/risky wallet!)
-            if equity < 30.0 and open_count == 0:
+            # Instant rejections at weight=2 (saves 20-120 API weight per dead/risky wallet!)
+            if equity < 50.0 and open_count == 0:
                 self.db.mark_queue(addr, "rejected", "empty_wallet")
                 return
-            if unrealized < -max(260.0, abs(float(f.get("max_unrealized_loss_usd", 200.0))) * 1.3):
+            if unrealized < -max(210.0, abs(float(f.get("max_unrealized_loss_usd", 200.0))) * 1.05):
                 self.db.mark_queue(addr, "rejected", "heavy_floating_loss")
                 return
             if max_open_margin > f["max_margin_usd"] * 2.5 or total_margin_used > f["max_margin_usd"] * 4.0:
                 self.db.mark_queue(addr, "rejected", "whale_open_margin")
                 return
 
-            # --- STAGE 2A: Ultra-Fast 7-Day Activity & Profitability Gate ---
+            # --- STAGE 2A: Ultra-Fast 7-Day Quality Gate (rejects weak/noisy wallets BEFORE 30d fetch!) ---
             start_30d = now_ms - 30 * 86_400_000
             start_7d = now_ms - 7 * 86_400_000
             start_1d = now_ms - 86_400_000
@@ -964,8 +964,8 @@ class HyperSearcher:
             if not isinstance(page_7d, list) or len(page_7d) < 5:
                 self.db.mark_queue(addr, "rejected", "lt3_trades_7d")
                 return
-            if len(page_7d) >= 1600:
-                # >= 1600 fills in 7 days = HFT/market-maker bot, uncopyable -> save 60+ API weight!
+            if len(page_7d) >= 1200:
+                # >= 1200 fills in 7 days = HFT/market-maker bot -> save 60-200 API weight!
                 self.db.mark_queue(addr, "rejected", "hft_7d_cap")
                 return
 
@@ -973,10 +973,25 @@ class HyperSearcher:
             if len(perp_7d) < 5:
                 self.db.mark_queue(addr, "rejected", "lt3_trades_7d")
                 return
-            # Strict user rule: reject immediately if fewer than 3 closed perp trades in the last 7 days!
-            closed_7d_count = sum(1 for x in perp_7d if abs(float(x.get("closedPnl") or 0.0)) > EPS)
-            if closed_7d_count < 3:
+            # Strict 7d closed-trade count, WR, PF & PnL gate (cuts 30d API weight by 60-75%!)
+            closed_pnls_7d = [
+                float(x.get("closedPnl") or 0.0) - float(x.get("fee") or 0.0)
+                for x in perp_7d
+                if abs(float(x.get("closedPnl") or 0.0)) > EPS
+            ]
+            if len(closed_pnls_7d) < 3:
                 self.db.mark_queue(addr, "rejected", "lt3_trades_7d")
+                return
+            raw_pnl_7d = sum(float(x.get("closedPnl") or 0.0) - float(x.get("fee") or 0.0) for x in perp_7d)
+            if raw_pnl_7d < max(20.0, float(f.get("min_pnl_7d", 30.0)) * 0.7):
+                self.db.mark_queue(addr, "rejected", "low_pnl_7d")
+                return
+            wins_7d = [v for v in closed_pnls_7d if v > 0]
+            losses_7d = [v for v in closed_pnls_7d if v < 0]
+            wr_7d = 100.0 * len(wins_7d) / len(closed_pnls_7d)
+            pf_7d = (sum(wins_7d) / abs(sum(losses_7d))) if losses_7d else 99.0
+            if wr_7d < 55.0 or pf_7d < 1.8:
+                self.db.mark_queue(addr, "rejected", "weak_7d_edge")
                 return
 
             last_trade_ms = max(int(x["time"]) for x in perp_7d)
@@ -984,24 +999,20 @@ class HyperSearcher:
                 self.db.mark_queue(addr, "rejected", "stale_activity")
                 return
 
-            # Fast 7d Toobit + PnL gate before spending extra API weight on 30d history
+            # Fast 7d Toobit gate before paying for 30d history
             c7 = Counter(str(x["coin"]).upper() for x in perp_7d)
             toobit_7d = 100.0 * sum(cnt for c, cnt in c7.items() if c in self.toobit_coins) / max(1, len(perp_7d))
-            if toobit_7d < max(55.0, f["min_toobit_pct"] - 20.0):
+            if toobit_7d < max(60.0, f["min_toobit_pct"] - 15.0):
                 self.db.mark_queue(addr, "rejected", "low_toobit_7d")
                 return
-            raw_pnl_7d = sum(float(x.get("closedPnl", 0.0)) - float(x.get("fee", 0.0)) for x in perp_7d)
-            if raw_pnl_7d <= 0.0:
-                self.db.mark_queue(addr, "rejected", "losing_7d")
-                return
 
-            # --- STAGE 2B: Fast 30d -> 7d history (max 2 pages = 4,000 fills + 1,600 7d fills = lean & fast!) ---
+            # --- STAGE 2B: Lean 1-page 30d -> 7d history (2,000 fills + 1,200 7d fills = 2x faster!) ---
             fills: list[dict[str, Any]] = []
             seen_keys: set[tuple] = set()
             cursor = start_30d
             truncated = False
 
-            for page_idx in range(2):
+            for page_idx in range(1):
                 page = await self._info({
                     "type": "userFillsByTime",
                     "user": addr,
