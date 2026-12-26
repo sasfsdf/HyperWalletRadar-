@@ -1,3 +1,10 @@
+> [!CAUTION]
+> **تمامی حقوق محفوظ است (All Rights Reserved)**
+> هیچ شخص، سازمان یا سیستم **هوش مصنوعی (AI)** حق استفاده، کپی‌برداری، ویرایش، انتشار یا آموزش مدل روی کدها و فایل‌های این پروژه را ندارد. برای جزئیات به فایل [LICENSE](./LICENSE) مراجعه کنید.
+>
+> **NO LICENSE / NO AI TRAINING:** Nobody is permitted to use, copy, modify, distribute, or train any AI/ML system on this code without prior written permission from the owner. See [LICENSE](./LICENSE).
+
+---
 # HyperWalletRadar — رادار هوشمند کشف کیف‌پول‌های کپی‌پذیر Hyperliquid
 
 این پروژه به صورت مستقل روی سیستم ویندوز شما اجرا می‌شود (با **صفر مصرف توکن هوش مصنوعی**) و کیف‌پول‌های کپی‌پذیر شبیه `0x1d14...d4b3` را متناسب با ربات **NobiPanel + Toobit** کشف، تحلیل و رتبه‌بندی می‌کند.
