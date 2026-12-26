@@ -1,8 +1,9 @@
-# Local SQLite database & outputs (never push personal scan data to GitHub)
+# Local SQLite database & outputs (never push personal scan data or VPS endpoints to GitHub)
 data/radar.db
 data/radar.db-wal
 data/radar.db-shm
 output/
+VPS/
 *.zip
 *.log
 

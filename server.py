@@ -5,6 +5,8 @@ import asyncio
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from aiohttp import web
@@ -15,6 +17,27 @@ from engine.db import RadarDB
 
 WEB_DIR = BASE_DIR / "web"
 PID_FILE = BASE_DIR / "data" / "radar.pid"
+GITHUB_REPO = "https://github.com/sasfsdf/HyperWalletRadar-.git"
+
+
+def _git_check_and_pull(force: bool = False) -> tuple[bool, str]:
+    """Safely pull latest code ONLY from the owner's GitHub repo (never touches data/radar.db)."""
+    try:
+        git_dir = BASE_DIR / ".git"
+        if not git_dir.exists():
+            subprocess.run(["git", "init", "-q"], cwd=str(BASE_DIR), check=True, timeout=20)
+            subprocess.run(["git", "remote", "add", "origin", GITHUB_REPO], cwd=str(BASE_DIR), check=True, timeout=20)
+        subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=str(BASE_DIR), check=True, timeout=30)
+        cur = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(BASE_DIR), capture_output=True, text=True, timeout=10)
+        rem = subprocess.run(["git", "rev-parse", "origin/main"], cwd=str(BASE_DIR), capture_output=True, text=True, check=True, timeout=10)
+        cur_sha = cur.stdout.strip() if cur.returncode == 0 else ""
+        rem_sha = rem.stdout.strip()
+        if not force and cur_sha == rem_sha:
+            return False, f"up-to-date ({rem_sha[:7]})"
+        subprocess.run(["git", "reset", "--hard", "origin/main"], cwd=str(BASE_DIR), check=True, timeout=20)
+        return True, f"updated {cur_sha[:7]} -> {rem_sha[:7]}"
+    except Exception as e:
+        return False, f"update_err: {e}"
 
 
 def create_app(autostart: bool = True) -> web.Application:
@@ -24,13 +47,37 @@ def create_app(autostart: bool = True) -> web.Application:
     app["db"] = db
     app["searcher"] = searcher
 
+    async def _restart_process() -> None:
+        await asyncio.sleep(0.8)
+        try:
+            await searcher.stop()
+            db.close()
+        except Exception:
+            pass
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    async def _auto_update_loop() -> None:
+        """Cloud workers check GitHub every 10 minutes and auto-restart on new commits."""
+        while True:
+            await asyncio.sleep(600)
+            updated, msg = await asyncio.to_thread(_git_check_and_pull, False)
+            if updated:
+                searcher.log("system", f"آپدیت خودکار از گیت‌هاب انجام شد ({msg}) — ری‌استارت خودکار...")
+                asyncio.create_task(_restart_process())
+                return
+
     async def on_startup(_app: web.Application) -> None:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         await asyncio.to_thread(searcher.re_evaluate_all)
         if autostart:
             await searcher.start()
+        if os.environ.get("RADAR_CLOUD_MODE", ""):
+            app["updater_task"] = asyncio.create_task(_auto_update_loop())
 
     async def on_cleanup(_app: web.Application) -> None:
+        ut = app.get("updater_task")
+        if ut:
+            ut.cancel()
         await searcher.stop()
         db.close()
         try:
@@ -74,6 +121,14 @@ def create_app(autostart: bool = True) -> web.Application:
             searcher.log("system", f"خروجی‌ها ذخیره شدند: {csv_p.name} و {txt_p.name}")
         elif action == "sync_remote":
             await searcher.sync_remote_now()
+        elif action == "self_update":
+            if not os.environ.get("RADAR_CLOUD_MODE", ""):
+                return web.json_response({"updated": False, "msg": "local node — skipped"})
+            updated, msg = await asyncio.to_thread(_git_check_and_pull, bool(body.get("force", False)))
+            if updated:
+                searcher.log("system", f"آپدیت از راه دور انجام شد ({msg}) — ری‌استارت...")
+                asyncio.create_task(_restart_process())
+            return web.json_response({"updated": updated, "msg": msg})
         else:
             return web.json_response({"error": "invalid action"}, status=400)
         return web.json_response(searcher.telemetry())
