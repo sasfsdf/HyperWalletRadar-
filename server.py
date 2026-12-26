@@ -14,6 +14,7 @@ from aiohttp import web
 from engine.analyzer import HyperSearcher, is_valid_addr
 from engine.config import BASE_DIR, OUTPUT_DIR
 from engine.db import RadarDB
+from engine.ws_relay import HyperliquidWSRelay
 
 WEB_DIR = BASE_DIR / "web"
 PID_FILE = BASE_DIR / "data" / "radar.pid"
@@ -43,9 +44,11 @@ def _git_check_and_pull(force: bool = False) -> tuple[bool, str]:
 def create_app(autostart: bool = True) -> web.Application:
     db = RadarDB()
     searcher = HyperSearcher(db)
+    relay = HyperliquidWSRelay(BASE_DIR / "data")
     app = web.Application()
     app["db"] = db
     app["searcher"] = searcher
+    app["relay"] = relay
 
     async def _restart_process() -> None:
         await asyncio.sleep(0.8)
@@ -69,7 +72,8 @@ def create_app(autostart: bool = True) -> web.Application:
     async def on_startup(_app: web.Application) -> None:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         await asyncio.to_thread(searcher.re_evaluate_all)
-        if autostart:
+        relay.start_if_configured()
+        if autostart and not relay.config.get("enabled"):
             await searcher.start()
         if os.environ.get("RADAR_CLOUD_MODE", ""):
             app["updater_task"] = asyncio.create_task(_auto_update_loop())
@@ -196,7 +200,19 @@ def create_app(autostart: bool = True) -> web.Application:
             return web.json_response({"nodes": saved, "remote_nodes": searcher.remote_nodes_status})
         return web.json_response({"nodes": await asyncio.to_thread(db.get_remote_nodes), "remote_nodes": searcher.remote_nodes_status})
 
+    async def api_relay_status(_req: web.Request) -> web.Response:
+        return web.json_response(relay.status())
+
+    async def api_relay_configure(req: web.Request) -> web.Response:
+        body = await req.json()
+        st = relay.save_and_start(body)
+        if st.get("enabled"):
+            await searcher.pause()
+        return web.json_response(st)
+
     app.router.add_get("/", index)
+    app.router.add_get("/api/relay/status", api_relay_status)
+    app.router.add_post("/api/relay/configure", api_relay_configure)
     app.router.add_get("/api/status", api_status)
     app.router.add_get("/api/wallets", api_wallets)
     app.router.add_post("/api/control", api_control)
