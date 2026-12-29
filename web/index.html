@@ -395,7 +395,8 @@
     let filtersLoaded = false;
 
     const FAIL_FA = {
-      margin_p50_high: 'مارجین بالا',
+      margin_p50_high: 'مارجین P50 > $75',
+      margin_p90_high: 'مارجین P90 > $125',
       margin_spikes: 'عبور مارجین > سقف',
       trades_30d: 'معامله ۳۰روز کم',
       activity_7d: 'فعالیت ۷روز کم',
@@ -690,8 +691,8 @@
         const scoreColor = w.score >= 750 ? '#34d399' : (w.score >= 550 ? '#fbbf24' : (w.score >= 400 ? '#38bdf8' : '#cbd5e1'));
         const scoreRingStyle = w.score >= 750 ? 'border-color:rgba(16,185,129,0.75);box-shadow:0 0 22px rgba(16,185,129,0.35);' : (w.score >= 550 ? 'border-color:rgba(245,158,11,0.65);box-shadow:0 0 16px rgba(245,158,11,0.22);' : '');
         const scoreTag = w.score >= 750 ? '💎 افسانه‌ای' : (w.score >= 550 ? '🔥 الماس' : (w.score >= 420 ? '⭐ عالی' : 'امتیاز'));
-        const spikesClass = w.margin_spikes_1k <= 10 ? 'b-ok' : 'b-bad';
-        const toobitClass = w.toobit_pct >= 85 ? 'b-ok' : 'b-bad';
+        const spikesClass = w.margin_spikes_1k <= 50 ? 'b-ok' : 'b-bad';
+        const toobitClass = w.toobit_pct >= 75 ? 'b-ok' : 'b-bad';
         const coins = (w.top_coins || []).slice(0, 5).map(c => `<span class="chip mono">${c}</span>`).join('');
         const fails = (w.fail_reasons || []).map(r => `<span class="badge b-bad">${FAIL_FA[r] || r}</span>`).join('');
         const ageH = w.last_trade_ms ? Math.max(0, (Date.now() - w.last_trade_ms) / 3600000) : 999;
@@ -733,7 +734,7 @@
 
           <div class="metrics-grid">
             <div class="mcell"><span>مارجین P50 / P90</span><b class="mono">$${Math.round(w.margin_p50)} / $${Math.round(w.margin_p90)}</b></div>
-            <div class="mcell"><span>عبور مارجین &gt;$1K</span><b><span class="badge ${spikesClass} mono">${w.margin_spikes_1k} بار</span></b></div>
+            <div class="mcell"><span>عبور مارجین &gt;$100</span><b><span class="badge ${spikesClass} mono">${w.margin_spikes_1k} بار</span></b></div>
             <div class="mcell"><span>Profit Factor</span><b class="mono">${w.profit_factor >= 99 ? '99+' : w.profit_factor.toFixed(2)}</b></div>
             <div class="mcell"><span>نسبت برد:باخت / WR</span><b class="mono">${w.win_loss_ratio}:1 · ${w.win_rate}%</b></div>
             <div class="mcell"><span>معاملات (۳۰روز / ۷روز)</span><b class="mono">${w.trades_30d} / ${w.trades_7d}</b></div>

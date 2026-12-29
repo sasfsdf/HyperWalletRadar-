@@ -150,6 +150,131 @@ class RadarDB:
                 )
             return max(0, self.con.total_changes - before)
 
+    def add_or_revive_live_candidates(
+        self,
+        rows: list[tuple[str, str, float, float | None, float | None, float | None, float | None]],
+        revive_after_s: float = 7 * 86400.0,
+    ) -> tuple[int, int]:
+        """Insert new live candidates AND revive previously inactive/empty rejected wallets seen trading again."""
+        if not rows:
+            return 0, 0
+        now = time.time()
+        revive_cutoff = now - revive_after_s
+        revivable_reasons = (
+            "empty_wallet",
+            "lt3_trades_7d",
+            "stale_activity",
+            "low_7d_activity",
+            "low_pnl_7d",
+            "weak_7d_edge",
+            "too_few_fills",
+            "too_few_cycles",
+        )
+        added = 0
+        revived = 0
+        with self._lock:
+            with self.con:
+                for a, s, p, p30, p7, v30, eq in rows:
+                    addr = a.lower()
+                    cur = self.con.execute(
+                        "SELECT status, reason, checked_at FROM queue WHERE address=?",
+                        (addr,),
+                    ).fetchone()
+                    if cur is None:
+                        self.con.execute(
+                            """
+                            INSERT INTO queue(address, source, priority, lb_pnl_30d, lb_pnl_7d, lb_vlm_30d, lb_equity, added_at)
+                            VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (addr, s, p, p30, p7, v30, eq, now),
+                        )
+                        added += 1
+                    elif (
+                        cur["status"] == "rejected"
+                        and (cur["reason"] or "") in revivable_reasons
+                        and float(cur["checked_at"] or 0.0) <= revive_cutoff
+                    ):
+                        self.con.execute(
+                            """
+                            UPDATE queue
+                            SET status='pending', source=?, priority=MAX(priority, ?), reason='revived_live', next_check=0
+                            WHERE address=?
+                            """,
+                            (s, p, addr),
+                        )
+                        revived += 1
+        return added, revived
+
+    def get_kv_json(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            row = self.con.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        if not row:
+            return default
+        try:
+            return json.loads(row["value"])
+        except Exception:
+            return default
+
+    def set_kv_json(self, key: str, value: Any) -> None:
+        with self._lock, self.con:
+            self.con.execute(
+                "INSERT OR REPLACE INTO kv(key, value) VALUES(?, ?)",
+                (key, json.dumps(value)),
+            )
+
+    def get_top_seed_wallets(self, limit: int = 120) -> list[str]:
+        """Return GOLD and top SILVER wallet addresses for graph/subaccount expansion."""
+        with self._lock:
+            rows = self.con.execute(
+                """
+                SELECT address FROM results
+                WHERE hidden = 0 AND tier IN ('GOLD', 'SILVER')
+                ORDER BY CASE tier WHEN 'GOLD' THEN 2 ELSE 1 END DESC, score DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [str(r["address"]).lower() for r in rows]
+
+    def requeue_stale_good_wallets(self, max_age_s: float = 86400.0, limit: int = 100) -> int:
+        """Re-queue GOLD, SILVER, and STARRED wallets whose analysis is older than max_age_s (default 24h)."""
+        now = time.time()
+        cutoff = now - max_age_s
+        with self._lock:
+            rows = self.con.execute(
+                """
+                SELECT r.address, r.tier, r.starred
+                FROM results r
+                LEFT JOIN queue q ON q.address = r.address
+                WHERE r.hidden = 0
+                  AND (r.starred = 1 OR r.tier IN ('GOLD', 'SILVER'))
+                  AND r.analyzed_at < ?
+                  AND (q.status IS NULL OR q.status NOT IN ('pending', 'in_progress'))
+                ORDER BY r.starred DESC, CASE r.tier WHEN 'GOLD' THEN 2 ELSE 1 END DESC, r.analyzed_at ASC
+                LIMIT ?
+                """,
+                (cutoff, limit),
+            ).fetchall()
+            if not rows:
+                return 0
+            with self.con:
+                for r in rows:
+                    addr = str(r["address"]).lower()
+                    prio = 112.0 if (r["starred"] or r["tier"] == "GOLD") else 104.0
+                    self.con.execute(
+                        """
+                        INSERT INTO queue(address, source, priority, status, reason, added_at, next_check)
+                        VALUES(?, 'auto_refresh_24h', ?, 'pending', 'auto_refresh_24h', ?, 0)
+                        ON CONFLICT(address) DO UPDATE SET
+                            status='pending',
+                            priority=MAX(queue.priority, excluded.priority),
+                            reason='auto_refresh_24h',
+                            next_check=0
+                        """,
+                        (addr, prio, now),
+                    )
+            return len(rows)
+
     def seed_from_legacy_db(self) -> int:
         """Read-only seed from C:\\Users\\PC-Kosar\\Desktop\\Wallet\\data\\wallets.db (0 API weight!)."""
         if not LEGACY_WALLET_DB.exists():
@@ -257,12 +382,23 @@ class RadarDB:
     def mark_queue(self, address: str, status: str, reason: str = "", retry_after_s: float = 0.0) -> None:
         now = time.time()
         nxt = now + retry_after_s if retry_after_s > 0 else 0.0
+        addr = address.lower()
         with self._lock:
             with self.con:
                 self.con.execute(
                     "UPDATE queue SET status=?, reason=?, checked_at=?, next_check=? WHERE address=?",
-                    (status, reason, now, nxt, address.lower()),
+                    (status, reason, now, nxt, addr),
                 )
+                # If a previously GOLD/SILVER/WATCH wallet fails triage on a 24h refresh, demote it cleanly!
+                if status == "rejected" and reason and reason != "active_on_server":
+                    self.con.execute(
+                        """
+                        UPDATE results
+                        SET tier='REJECTED', passed_filters=0, fail_reasons=?, analyzed_at=?
+                        WHERE address=? AND tier IN ('GOLD', 'SILVER', 'WATCH')
+                        """,
+                        (json.dumps([reason]), now, addr),
+                    )
 
     def save_result(self, rec: dict[str, Any]) -> None:
         now = time.time()
