@@ -340,7 +340,8 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
         mfit_pts = 14.0
     else:
         mfit_pts = max(0.0, 6.0 * (cap / max(1.0, m90)))
-    spike_pts = 15.0 * max(0.0, 1.0 - min(1.5, spikes / max(1, filters["max_margin_spikes"])) / 1.5)
+    max_sp = max(1, int(filters["max_margin_spikes"]))
+    spike_pts = 15.0 if spikes <= max_sp else 15.0 * max(0.0, 1.0 - (spikes - max_sp) / 100.0)
     # Margin-to-Equity ratio (40 pts — compares accounts fairly regardless of account size!)
     if eq >= 200.0:
         m_to_eq = m90 / eq
@@ -560,6 +561,8 @@ class HyperSearcher:
             self.tasks.append(asyncio.create_task(self._ws_harvester(), name="ws_harvester"))
             self.tasks.append(asyncio.create_task(self._arbitrum_bridge_harvester(), name="arb_harvester"))
             self.tasks.append(asyncio.create_task(self._smart_graph_expander(), name="smart_graph"))
+            self.tasks.append(asyncio.create_task(self._external_harvester(), name="external_harvester"))
+            self.tasks.append(asyncio.create_task(self._idle_rescanner(), name="idle_rescanner"))
         if not self.is_cloud_worker:
             self.tasks.append(asyncio.create_task(self._remote_sync_loop(), name="remote_sync"))
 
@@ -624,6 +627,17 @@ class HyperSearcher:
         seeded = await asyncio.to_thread(self.db.seed_from_legacy_db)
         if seeded > 0:
             self.log("discover", f"{seeded:,} کیف‌پول از دیتابیس محلی Wallet وارد صف شدند.")
+
+        # 1B. One-time auto-requeue of wallets rejected by removed caps (whale_open_margin, portfolio_whale_hft, hft_7d_cap)
+        if not await asyncio.to_thread(self.db.get_kv_json, "requeued_relaxed_v1", False):
+            rq_n = await asyncio.to_thread(
+                self.db.requeue_by_reasons,
+                ("whale_open_margin", "portfolio_whale_hft", "hft_7d_cap"),
+                122.0,
+            )
+            await asyncio.to_thread(self.db.set_kv_json, "requeued_relaxed_v1", True)
+            if rq_n > 0:
+                self.log("system", f"♻️ {rq_n:,} کیف‌پول ردشده (مارجین باز / حجم ۴۰M / تعداد فیل) برای بررسی مجدد پشت‌سرهم وارد صف شدند!")
 
         # 2. Fetch Hyperliquid meta (coin maxLeverage map)
         try:
@@ -710,7 +724,7 @@ class HyperSearcher:
                             if added_v > 0:
                                 self.log("discover", f"والت‌ها و لیدرهای والت آپدیت شد: {added_v:,} تریدر جدید به صف اضافه شد.")
 
-                        # 4B. Extract active followers from top 30 mid-sized vaults (real retail/pro users!)
+                        # 4B. Extract active followers from top 200 mid-sized vaults (real retail/pro users!)
                         mid_vaults = []
                         for v in vdata:
                             s = v.get("summary") or v
@@ -720,7 +734,7 @@ class HyperSearcher:
                                 mid_vaults.append((tvl, va))
                         mid_vaults.sort(reverse=True)
                         follower_addrs: set[str] = set()
-                        for _, va in mid_vaults[:30]:
+                        for _, va in mid_vaults[:200]:
                             if not self.running or self.paused:
                                 break
                             try:
@@ -1013,6 +1027,43 @@ class HyperSearcher:
                     if added > 0 or revived > 0:
                         self.log("discover", f"واریزهای تازه آربیتروم ($80-$2.5k): +{added:,} جدید و +{revived:,} بازفعال‌سازی.")
 
+                # Also harvest USDC PROFIT WITHDRAWALS from Hyperliquid Bridge2 to users!
+                w_payload = {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "eth_getLogs",
+                    "params": [{
+                        "fromBlock": hex(cursor_block),
+                        "toBlock": hex(to_blk),
+                        "address": usdc_addr,
+                        "topics": [transfer_topic, bridge_topic, None],
+                    }],
+                }
+                async with self.session.post(rpc_url, json=w_payload, timeout=aiohttp.ClientTimeout(total=18)) as wr:
+                    wd = await wr.json(content_type=None)
+                w_logs = wd.get("result") or [] if isinstance(wd, dict) and "error" not in wd else []
+                w_batch: dict[str, float] = {}
+                for lg in w_logs:
+                    topics = lg.get("topics") or []
+                    if len(topics) < 3 or len(topics[2]) < 66:
+                        continue
+                    addr = ("0x" + topics[2][-40:]).lower()
+                    if not is_valid_addr(addr):
+                        continue
+                    try:
+                        usdc = int(lg.get("data") or "0x0", 16) / 1_000_000.0
+                    except Exception:
+                        usdc = 0.0
+                    if 100.0 <= usdc <= 10_000.0:
+                        prio = 118.0 if 150.0 <= usdc <= 3_000.0 else 106.0
+                        if prio > w_batch.get(addr, 0.0):
+                            w_batch[addr] = prio
+                if w_batch:
+                    wrows = [(a, "arb_withdraw_profit", pr, None, None, None, None) for a, pr in w_batch.items()]
+                    wa, wrev = await asyncio.to_thread(self.db.add_or_revive_live_candidates, wrows, 5 * 86400.0)
+                    if wa > 0 or wrev > 0:
+                        self.log("discover", f"💰 برداشت‌کننده‌های سود آربیتروم ($100-$10k): +{wa:,} جدید و +{wrev:,} بازفعال‌سازی.")
+
                 cursor_block = to_blk + 1
                 with self.db._lock, self.db.con:
                     self.db.con.execute("INSERT OR REPLACE INTO kv(key, value) VALUES('arb_fresh_cursor', ?)", (str(cursor_block),))
@@ -1023,6 +1074,107 @@ class HyperSearcher:
                 break
             except Exception:
                 await asyncio.sleep(5.0)
+
+    async def _external_harvester(self) -> None:
+        """0-Hyperliquid-weight harvester: pulls KOL/social aliases, live TWAP traders & HYPE holders from HypurrScan."""
+        await asyncio.sleep(20)
+        while self.running:
+            if self.paused:
+                await asyncio.sleep(15)
+                continue
+            try:
+                assert self.session is not None
+                headers = {"User-Agent": "HyperWalletRadar/2.0"}
+                # 1. Social / KOL / notable labeled Hyperliquid wallets
+                try:
+                    async with self.session.get(
+                        "https://api.hypurrscan.io/globalAliases",
+                        headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=15),
+                    ) as r:
+                        if r.status == 200:
+                            aliases = await r.json(content_type=None)
+                            if isinstance(aliases, dict):
+                                rows = [
+                                    (a.lower(), "hypurr_social", 116.0, None, None, None, None)
+                                    for a in aliases.keys()
+                                    if is_valid_addr(str(a))
+                                ]
+                                if rows:
+                                    a1, r1 = await asyncio.to_thread(self.db.add_or_revive_live_candidates, rows, 7 * 86400.0)
+                                    if a1 > 0 or r1 > 0:
+                                        self.log("discover", f"🌐 HypurrScan (کیف‌پول‌های معروف/شبکه‌های اجتماعی): +{a1} جدید و +{r1} بازفعال‌سازی.")
+                except Exception:
+                    pass
+
+                # 2. Live TWAP active pro traders
+                try:
+                    async with self.session.get(
+                        "https://api.hypurrscan.io/twap/*",
+                        headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=15),
+                    ) as r:
+                        if r.status == 200:
+                            twaps = await r.json(content_type=None)
+                            if isinstance(twaps, list):
+                                twap_addrs = {
+                                    str(t.get("user") or "").lower()
+                                    for t in twaps
+                                    if is_valid_addr(str(t.get("user") or ""))
+                                }
+                                if twap_addrs:
+                                    rows = [(a, "hypurr_twap", 114.0, None, None, None, None) for a in twap_addrs]
+                                    a2, r2 = await asyncio.to_thread(self.db.add_or_revive_live_candidates, rows, 5 * 86400.0)
+                                    if a2 > 0 or r2 > 0:
+                                        self.log("discover", f"⚡ HypurrScan TWAP (تریدرهای فعال حرفه‌ای): +{a2} جدید و +{r2} بازفعال‌سازی.")
+                except Exception:
+                    pass
+
+                # 3. Top 2,000 HYPE ecosystem holders
+                try:
+                    async with self.session.get(
+                        "https://api.hypurrscan.io/holdersWithLimit/HYPE/2000",
+                        headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=18),
+                    ) as r:
+                        if r.status == 200:
+                            hdata = await r.json(content_type=None)
+                            holders = (hdata.get("holders") or {}) if isinstance(hdata, dict) else {}
+                            hrows = [
+                                (a.lower(), "hypurr_hype", 96.0, None, None, None, None)
+                                for a in holders.keys()
+                                if is_valid_addr(str(a))
+                            ]
+                            if hrows:
+                                a3, r3 = await asyncio.to_thread(self.db.add_or_revive_live_candidates, hrows, 14 * 86400.0)
+                                if a3 > 0 or r3 > 0:
+                                    self.log("discover", f"💎 هولدرهای برتر HYPE: +{a3} جدید و +{r3} بازفعال‌سازی.")
+                except Exception:
+                    pass
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                pass
+            await asyncio.sleep(1800)
+
+    async def _idle_rescanner(self) -> None:
+        """Keep every node (local & VPS) at 100% utilization by re-testing old rejected wallets when pending < 300."""
+        await asyncio.sleep(45)
+        while self.running:
+            if self.paused:
+                await asyncio.sleep(15)
+                continue
+            try:
+                st = await asyncio.to_thread(self.db.stats)
+                if st["queue_pending"] < 300:
+                    requeued = await asyncio.to_thread(self.db.requeue_idle_old_rejected, 14 * 86400.0, 250)
+                    if requeued > 0:
+                        self.log("system", f"🔁 پرکردن ظرفیت بیکار: {requeued} کیف‌پول ردشده قدیمی‌تر از ۱۴ روز برای تست مجدد وارد صف شدند.")
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                pass
+            await asyncio.sleep(90)
 
     async def _dispatcher(self) -> None:
         """Continuous non-blocking worker pool (no batch-tail barrier!)."""
@@ -1137,18 +1289,15 @@ class HyperSearcher:
                 if coin and lv > 0:
                     obs_lev[coin] = lv
 
-            # Instant rejections at weight=2 (saves 20-120 API weight per dead/risky wallet!)
+            # Instant rejections at weight=2
             if equity < 50.0 and open_count == 0:
                 self.db.mark_queue(addr, "rejected", "empty_wallet")
                 return
             if unrealized < -520.0:
                 self.db.mark_queue(addr, "rejected", "heavy_floating_loss")
                 return
-            if max_open_margin > 1500.0 or total_margin_used > 5000.0:
-                self.db.mark_queue(addr, "rejected", "whale_open_margin")
-                return
 
-            # --- STAGE 1.5: Fixed-weight portfolio pre-filter (saves 50-170 weight on losing/HFT wallets!) ---
+            # --- STAGE 1.5: Fixed-weight portfolio pre-filter (saves 50-170 weight on losing wallets!) ---
             if item.get("lb_pnl_30d") is None:
                 try:
                     pdata = await self._info({"type": "portfolio", "user": addr}, retries=2)
@@ -1161,12 +1310,8 @@ class HyperSearcher:
                         w_pnl = float(w_hist[-1][1]) if w_hist else 0.0
                         m_pnl = float(m_hist[-1][1]) if m_hist else 0.0
                         w_vlm = float(pw.get("vlm") or 0.0)
-                        m_vlm = float(pm.get("vlm") or 0.0)
                         if w_vlm <= 50.0:
                             self.db.mark_queue(addr, "rejected", "portfolio_inactive_7d")
-                            return
-                        if m_vlm > 40_000_000.0:
-                            self.db.mark_queue(addr, "rejected", "portfolio_whale_hft")
                             return
                         if m_pnl < max(20.0, float(f.get("min_pnl_30d", 60.0)) * 0.4):
                             self.db.mark_queue(addr, "rejected", "portfolio_low_30d")
@@ -1186,16 +1331,12 @@ class HyperSearcher:
             if not isinstance(page_7d, list) or len(page_7d) < 5:
                 self.db.mark_queue(addr, "rejected", "lt3_trades_7d")
                 return
-            if len(page_7d) >= 1200:
-                # >= 1200 fills in 7 days = HFT/market-maker bot -> save 60-200 API weight!
-                self.db.mark_queue(addr, "rejected", "hft_7d_cap")
-                return
 
             perp_7d = [x for x in page_7d if is_perp(str(x.get("coin") or ""))]
             if len(perp_7d) < 5:
                 self.db.mark_queue(addr, "rejected", "lt3_trades_7d")
                 return
-            # Strict 7d closed-trade count, WR, PF & PnL gate (cuts 30d API weight by 60-75%!)
+            # Strict 7d closed-trade count, WR >= 70%, PF & PnL gate
             closed_pnls_7d = [
                 float(x.get("closedPnl") or 0.0) - float(x.get("fee") or 0.0)
                 for x in perp_7d
@@ -1212,7 +1353,7 @@ class HyperSearcher:
             losses_7d = [v for v in closed_pnls_7d if v < 0]
             wr_7d = 100.0 * len(wins_7d) / len(closed_pnls_7d)
             pf_7d = (sum(wins_7d) / abs(sum(losses_7d))) if losses_7d else 99.0
-            if wr_7d < 55.0 or pf_7d < 1.8:
+            if wr_7d < 70.0 or pf_7d < 1.8:
                 self.db.mark_queue(addr, "rejected", "weak_7d_edge")
                 return
 

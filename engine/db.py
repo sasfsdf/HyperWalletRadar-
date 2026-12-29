@@ -282,6 +282,54 @@ class RadarDB:
                     )
             return len(rows)
 
+    def requeue_by_reasons(self, reasons: tuple[str, ...], priority: float = 122.0) -> int:
+        """Re-queue all rejected wallets whose reject reason is in `reasons`."""
+        if not reasons:
+            return 0
+        placeholders = ",".join("?" for _ in reasons)
+        with self._lock, self.con:
+            cur = self.con.execute(
+                f"""
+                UPDATE queue
+                SET status='pending', priority=MAX(priority, ?), reason='recheck_relaxed', next_check=0
+                WHERE status='rejected' AND reason IN ({placeholders})
+                """,
+                (priority, *reasons),
+            )
+            return cur.rowcount
+
+    def requeue_idle_old_rejected(self, min_age_s: float = 14 * 86400.0, limit: int = 250) -> int:
+        """When a node is idle (low pending queue), re-test old rejected wallets to catch newly profitable traders."""
+        cutoff = time.time() - min_age_s
+        reasons = (
+            "stale_activity",
+            "weak_7d_edge",
+            "low_pnl_7d",
+            "lt3_trades_7d",
+            "portfolio_low_7d",
+            "portfolio_low_30d",
+            "empty_wallet",
+        )
+        placeholders = ",".join("?" for _ in reasons)
+        with self._lock:
+            rows = self.con.execute(
+                f"""
+                SELECT address FROM queue
+                WHERE status='rejected' AND reason IN ({placeholders}) AND checked_at > 0 AND checked_at < ?
+                ORDER BY checked_at ASC
+                LIMIT ?
+                """,
+                (*reasons, cutoff, limit),
+            ).fetchall()
+            if not rows:
+                return 0
+            with self.con:
+                self.con.executemany(
+                    "UPDATE queue SET status='pending', priority=55.0, reason='idle_recheck', next_check=0 WHERE address=?",
+                    [(r["address"],) for r in rows],
+                )
+            return len(rows)
+
     def seed_from_legacy_db(self) -> int:
         """Read-only seed from C:\\Users\\PC-Kosar\\Desktop\\Wallet\\data\\wallets.db (0 API weight!)."""
         if not LEGACY_WALLET_DB.exists():
