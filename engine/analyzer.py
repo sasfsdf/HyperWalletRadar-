@@ -222,15 +222,11 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
     m50_chk = max(0.0, float(metrics.get("margin_p50", 0.0)))
     m90_chk = max(0.0, float(metrics.get("margin_p90", 0.0)))
 
-    # Strict $100-account margin fit checks (1:1 copy compatibility)
-    if cap_f <= 150.0:
-        if m50_chk > cap_f * 0.75:
-            fails.append("margin_p50_high")
-        if m90_chk > cap_f * 1.25:
-            fails.append("margin_p90_high")
-    else:
-        if m50_chk > cap_f:
-            fails.append("margin_p50_high")
+    # Unified margin fit checks for all accounts: P50 <= $100, P90 <= $300
+    if m50_chk > 100.0:
+        fails.append("margin_p50_high")
+    if m90_chk > 300.0:
+        fails.append("margin_p90_high")
     if metrics["margin_spikes_1k"] > filters["max_margin_spikes"]:
         fails.append("margin_spikes")
     if metrics["trades_30d"] < filters["min_trades_30d"]:
@@ -295,14 +291,13 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
     # Sample-size confidence (prevents 15-trade lucky flukes from beating 70+ trade veterans)
     conf = min(1.0, trades_30d / 45.0)
 
-    # --- 1. SIMULATED $100 (cap) 1:1 COPY-ACCOUNT NET RETURN AFTER FEE + SLIPPAGE + LATENCY (220 pts) ---
-    # For 1:1 copy on $100 capital, trades with margin > cap get rejected (RC3_MARGIN_TOO_LARGE)!
-    if m50 <= cap * 0.65 and m90 <= cap * 1.05:
+    # --- 1. SIMULATED COPY-ACCOUNT NET RETURN AFTER FEE + SLIPPAGE + LATENCY (220 pts) ---
+    if m50 <= 100.0 and m90 <= 300.0:
         copy_fit = 1.0
-    elif m50 <= cap * 0.85 and m90 <= cap * 1.25:
-        copy_fit = 0.78
+    elif m50 <= 250.0 and m90 <= 600.0:
+        copy_fit = 0.80
     else:
-        copy_fit = max(0.04, (cap / max(cap, m50 * 1.6, m90)) ** 1.6)
+        copy_fit = max(0.20, (300.0 / max(300.0, m50 * 2.0, m90)) ** 0.8)
     est_roundtrip_drag_per_trade = max(3.0, min(cap, m50)) * 5.0 * 0.0026 * copy_fit
     sim_net_30d = max(0.0, pnl_30d * copy_fit - trades_30d * est_roundtrip_drag_per_trade)
     sim_net_7d = max(0.0, pnl_7d * copy_fit - max(1, trades_7d) * est_roundtrip_drag_per_trade)
@@ -416,16 +411,18 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
 
     raw_score = sim_pts + risk_pts + sizing_pts + edge_pts + consistency_pts + copy_pts  # max = 1000.0 exact!
 
-    # --- 7. STRICT RISK & $100-MARGIN DEDUCTIONS ---
+    # --- 7. RISK & MARGIN DEDUCTIONS ---
     penalty = 0.0
     if not clean_book:
-        over = abs(upnl) - max_upnl_loss
-        penalty += 150.0 + min(220.0, over * 0.25)
-    # Heavy penalty for wallets whose margin exceeds $100 account capacity (cannot copy 1:1!)
-    if m50 > cap * 0.75:
-        penalty += min(280.0, 90.0 + (m50 / max(1.0, cap) - 0.75) * 140.0)
-    if m90 > cap * 1.25:
-        penalty += min(220.0, 60.0 + (m90 / max(1.0, cap) - 1.25) * 85.0)
+        if upnl >= -500.0:
+            # Light penalty for moderate floating loss under $500 (so rescue-worthy wallets keep fair scores!)
+            penalty += min(45.0, max(10.0, (abs(upnl) - max_upnl_loss) * 0.15))
+        else:
+            over = abs(upnl) - 500.0
+            penalty += 150.0 + min(220.0, over * 0.25)
+    # Fixed -100 penalty if margin exceeds P50 > $100 or P90 > $300
+    if m50 > 100.0 or m90 > 300.0:
+        penalty += 100.0
     if martingale_ratio > 6.0 and mmax > cap * 1.5:
         penalty += min(130.0, (martingale_ratio - 6.0) * 20.0)
     if dd > 10.0:
@@ -440,12 +437,21 @@ def evaluate_and_score(metrics: dict[str, Any], filters: dict[str, Any]) -> tupl
     score = round(max(0.0, min(1000.0, raw_score - penalty)), 1)
     passed = len(fails) == 0
     margin_ok = ("margin_p50_high" not in fails) and ("margin_p90_high" not in fails)
+    # WATCH rescue criteria: P50 <= $1,000, P90 <= $5,000, WR >= 80%, floating loss < $500, profitable
+    watch_rescue = (
+        m50 <= 1000.0
+        and m90 <= 5000.0
+        and wr >= 80.0
+        and upnl >= -500.0
+        and pnl_30d > 0
+        and trades_30d >= 15
+    )
 
     if passed and score >= 680.0:
         tier = "GOLD"
     elif margin_ok and (passed or (len(fails) <= 2 and score >= 520.0 and pnl_30d > 0 and pnl_7d > 0 and clean_book and "margin_spikes" not in fails)):
         tier = "SILVER"
-    elif margin_ok and pnl_30d > 0 and trades_30d >= 15 and spikes <= filters["max_margin_spikes"] * 2 and score >= 360.0:
+    elif watch_rescue or (margin_ok and pnl_30d > 0 and trades_30d >= 15 and spikes <= filters["max_margin_spikes"] * 2 and score >= 360.0):
         tier = "WATCH"
     else:
         tier = "REJECTED"
@@ -1135,10 +1141,10 @@ class HyperSearcher:
             if equity < 50.0 and open_count == 0:
                 self.db.mark_queue(addr, "rejected", "empty_wallet")
                 return
-            if unrealized < -max(210.0, abs(float(f.get("max_unrealized_loss_usd", 200.0))) * 1.05):
+            if unrealized < -520.0:
                 self.db.mark_queue(addr, "rejected", "heavy_floating_loss")
                 return
-            if max_open_margin > f["max_margin_usd"] * 2.5 or total_margin_used > f["max_margin_usd"] * 4.0:
+            if max_open_margin > 1500.0 or total_margin_used > 5000.0:
                 self.db.mark_queue(addr, "rejected", "whale_open_margin")
                 return
 
