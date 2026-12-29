@@ -236,8 +236,8 @@ class RadarDB:
             ).fetchall()
         return [str(r["address"]).lower() for r in rows]
 
-    def requeue_stale_good_wallets(self, max_age_s: float = 86400.0, limit: int = 100) -> int:
-        """Re-queue GOLD, SILVER, and STARRED wallets whose analysis is older than max_age_s (default 24h)."""
+    def requeue_stale_good_wallets(self, max_age_s: float = 86400.0, limit: int = 5000) -> int:
+        """Re-queue ALL GOLD, SILVER, WATCH, and STARRED wallets whose analysis is older than max_age_s (default 24h)."""
         now = time.time()
         cutoff = now - max_age_s
         with self._lock:
@@ -247,10 +247,12 @@ class RadarDB:
                 FROM results r
                 LEFT JOIN queue q ON q.address = r.address
                 WHERE r.hidden = 0
-                  AND (r.starred = 1 OR r.tier IN ('GOLD', 'SILVER'))
+                  AND (r.starred = 1 OR r.tier IN ('GOLD', 'SILVER', 'WATCH'))
                   AND r.analyzed_at < ?
                   AND (q.status IS NULL OR q.status NOT IN ('pending', 'in_progress'))
-                ORDER BY r.starred DESC, CASE r.tier WHEN 'GOLD' THEN 2 ELSE 1 END DESC, r.analyzed_at ASC
+                ORDER BY r.starred DESC,
+                         CASE r.tier WHEN 'GOLD' THEN 3 WHEN 'SILVER' THEN 2 ELSE 1 END DESC,
+                         r.analyzed_at ASC
                 LIMIT ?
                 """,
                 (cutoff, limit),
@@ -260,7 +262,12 @@ class RadarDB:
             with self.con:
                 for r in rows:
                     addr = str(r["address"]).lower()
-                    prio = 112.0 if (r["starred"] or r["tier"] == "GOLD") else 104.0
+                    if r["starred"] or r["tier"] == "GOLD":
+                        prio = 125.0
+                    elif r["tier"] == "SILVER":
+                        prio = 112.0
+                    else:
+                        prio = 104.0
                     self.con.execute(
                         """
                         INSERT INTO queue(address, source, priority, status, reason, added_at, next_check)

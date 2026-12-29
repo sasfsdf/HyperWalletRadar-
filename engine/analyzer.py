@@ -838,16 +838,16 @@ class HyperSearcher:
                 self.ws_connected = False
 
     async def _auto_refresh_good_wallets(self) -> None:
-        """Automatically re-scan GOLD, SILVER, and STARRED wallets every 24 hours (quota-friendly batches of 40)."""
-        await asyncio.sleep(15)
+        """Automatically re-scan ALL GOLD, SILVER, WATCH, and STARRED wallets every 24 hours."""
+        await asyncio.sleep(10)
         while self.running:
             if self.paused:
                 await asyncio.sleep(15)
                 continue
             try:
-                queued = await asyncio.to_thread(self.db.requeue_stale_good_wallets, 86400.0, 40)
+                queued = await asyncio.to_thread(self.db.requeue_stale_good_wallets, 86400.0, 5000)
                 if queued > 0:
-                    self.log("system", f"🔄 بازاسکن ۲۴ ساعته: {queued} کیف‌پول طلایی/نقره‌ای قدیمی برای بروزرسانی آمار وارد صف شدند.")
+                    self.log("system", f"🔄 بازاسکن ۲۴ ساعته: همه {queued:,} کیف‌پول طلایی/نقره‌ای/تحت‌نظر قدیمی برای بروزرسانی هم‌زمان وارد صف شدند.")
             except asyncio.CancelledError:
                 break
             except Exception as e:
