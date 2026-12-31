@@ -14,3 +14,20 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# Runtime data and private credentials (never publish)
+*.db
+*.db-*
+*.sqlite*
+data/user_pdf_wallets.txt
+data/recovery/
+data/*.key
+*.pem
+*.token
+.ctrl_token
+*proxies*.txt
+backups/
+Archive/
+logs/
+data/*.pid
+data/*.lock
